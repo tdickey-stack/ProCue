@@ -1,0 +1,106 @@
+# ProCue
+
+Native macOS cue recording and playback against external SMPTE LTC or an internal testing clock for ProPresenter. SwiftUI, CoreAudio HAL input via an Audio Unit, and bundled libltc 1.3.2. All operation is local; show operation needs no internet, login, or cloud service. Optional, manual software updates download from GitHub only when requested.
+
+## Run
+
+Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.4.0 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
+
+Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.4.0-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
+
+For a first look, choose **Help → Open Rehearsal Demo**, **Start Clock**, then **Follow Timecode**. The demo uses simulated timecode and forcibly disables live commands. It does not test audio decoding or Dante routing.
+
+Read [the operator guide](Docs/Operator%20Guide.html) for both recording workflows, setup, transport behavior, and the production rehearsal checklist.
+
+## Updates
+
+Choose **ProCue → Check for Updates…** (also in the workspace’s More menu). Stop LTC input or pause the internal clock and stop cues first. Sparkle shows release notes, download progress, and **Install and Relaunch** after the download is complete. Updates are verified with ProCue’s Ed25519 key before extraction; the feed is signed too. The working show is saved before updating and reopens disarmed with Dry run enabled.
+
+There are no automatic background checks, silent installs, or usage analytics. Internet is needed only to obtain an update. Canceling a check/download leaves the installed app in place. An offline check reports a connection error and does not affect local show operation.
+
+This test release is **not Apple-notarized**. A DMG and signed update archive do not replace Developer ID signing. On first installation, macOS may require **System Settings → Privacy & Security → Open Anyway**. Future signed updates use the built-in updater. Version 0.3.0 and earlier require this one-time DMG install to gain the updater.
+
+## Production connection
+
+1. In ProPresenter 7.9 or later, enable **Settings → Network** and note the main **Port** used by the HTTP API. The separately enabled **TCP/IP** interface uses a different port/protocol and is not used by ProCue.
+2. In ProCue, enter that port and connect. Requests are restricted to `127.0.0.1`; ProPresenter and ProCue must run on the same Mac.
+3. Route MultiTracks Playback's LTC through Dante Via / the available CoreAudio input. Select that device and its LTC channel in ProCue. ProCue does not configure Dante or change the system's default audio device.
+4. Leave **LTC rate → Auto Detect** selected, or choose **Match Show Rate** and select the intended rate. Play steady LTC for about two seconds to measure its cadence. Auto sets the rate of an empty show; a show with cues keeps its saved rate and refuses a mismatched source.
+5. Start LTC Input, grant microphone access, and run Playback with pre-roll until **LOCKED** appears.
+6. Select **ProPresenter clicks** or **ProCue buttons**, then Record. Stop and save the `.procue` show.
+7. Rewind Playback to before the first cue, wait for lock, enable Follow, and rehearse with **Dry run** on. Disable Dry run while stopped to execute real slide commands.
+
+Supported show rates: **23.976, 24, 25, 29.97 NDF/DF, 30, 47.952, 48, 50, 59.94 NDF/DF, and 60 fps**. Fractional rates use the exact 1000/1001 ratio. Drop-frame skips two labels per minute at 29.97, or four at 59.94, except every tenth minute; no actual frames are dropped.
+
+### Test without LTC
+
+Exit the demo and select **Timecode source → Internal Clock**. Choose the rate before adding cues. Enter a timecode and press **Set**, or choose **5 Seconds Before First Cue**. Press **Start Clock**, then Record or Follow Timecode. Both ProCue-button and ProPresenter-click recording use this clock, and disabling Dry run allows real slide output. Pause, Set/Reset, source changes, and sleep disarm cues; resume/start and deliberately arm again. Stop/Escape stops cues while the clock continues.
+
+The internal clock uses monotonic elapsed time, runs at every listed rate, and requires no audio device or microphone permission. It drives ProCue only: it does **not** transmit LTC audio to Dante, Vista, or other applications. The separate rehearsal demo still blocks live commands.
+
+### External rate detection
+
+Auto measures decoded audio sample positions over two seconds, checks the DF bit, and distinguishes 23.976 from 24 and 29.97 NDF from 30. Silence, reverse LTC, a discontinuity, or an ambiguous/off-speed signal prevents lock; reacquisition never re-arms cues. Detection relies on the audio device’s sample clock; confirm the displayed result against the generator during rehearsal.
+
+Standard LTC represents rates above 30 using a half-rate word stream: 47.952→23.976, 48→24, 50→25, 59.94→29.97, 60→30. Select **Match Show Rate** for a new high-rate show. Auto cannot infer a picture rate that is absent from the signal. High-rate external input has **two-frame resolution**; an odd-frame cue may dispatch on the next received pair (one show frame late). The internal clock has individual-frame resolution at these rates. See [Tentacle’s standard LTC mapping](https://support.tentaclesync.com/hc/en-us/articles/360002606217-Shooting-and-synchronization-with-47-96-fps-48-fps-50-fps-59-94-fps-and-60-fps).
+
+## Build and test
+
+Requires Swift 6.2 toolchain (the package uses Swift 5 language mode) and Apple Command Line Tools or Xcode. Runtime dependencies (libltc and Sparkle 2.10.1) are vendored; app builds work offline after toolchain installation.
+
+```sh
+Scripts/test.sh
+Scripts/build-app.sh
+open build/ProCue.app
+```
+
+Quit ProCue before rebuilding its app bundle. Run `Scripts/package-app.sh` to build both CPU architectures and create the drag-to-Applications DMG, updater ZIP, and SHA-256 checksums. DMG packaging bootstraps a local Python environment using `Scripts/dmg-requirements.txt` on its first run; subsequent packaging works offline.
+
+The test script starts a temporary HTTP fixture bound to localhost, runs Swift Testing, and stops the fixture. It does **not** send commands to real ProPresenter. Tests cover the entire 24-hour frame-count round trip at 30 fps and both drop-frame rates, drop-frame boundaries, chase ordering and disarming, file validation, generated LTC decoded at 44.1/48/96 kHz, and HTTP/stream parsing against the fixture.
+
+The build script produces an ad-hoc signed app with a replaceable `Contents/Frameworks/libLTC.dylib`. It is not Developer ID signed or notarized for public distribution. Use the `.app`, rather than the bare Swift executable, for stable microphone permission identity.
+
+The generated app-icon artwork, its exact prompt, and source paths are documented in [ProCue Icon.md](Docs/ProCue%20Icon.md).
+
+## Architecture
+
+- `ProCueCore`: timecode arithmetic, validated show files, deterministic chase state machine, and local ProPresenter API client.
+- `AudioBridge`: input-only HAL Audio Unit, preallocated planar Float32 buffers, libltc decoder, and a bounded C11 atomic frame queue. The audio callback does no Swift work, networking, file I/O, UI updates, or heap allocation.
+- `ProCue`: SwiftUI operator UI, audio device enumeration, main-loop queue drain, recording, ordered outbound commands, and persistence.
+- `Vendor/libltc`: pinned upstream source and local SwiftPM manifest.
+- `Vendor/Sparkle`: checksum-verified official 2.10.1 framework and signing tools. Private update keys are stored in macOS Keychain and never committed.
+- See [Release maintenance](Docs/RELEASING.md) for publishing the next version.
+
+The queue drains every 8 ms on the main run loop; the display refreshes at up to 30 Hz. This is an MVP, **not a hard-real-time scheduler**. Work that delays processing by 150 ms disarms output rather than sending a burst of late cues. Hardware and ProPresenter rendering latency must be measured on the production Mac. Playback offset can compensate for measured consistent delay; positive values send later and negative values earlier.
+
+## Defined transport behavior
+
+- External input requires about two seconds to verify its rate, followed by three advancing frames to establish lock. Allow at least three seconds of external pre-roll. Internal timecode needs three advancing frames. Arm only after lock.
+- Follow executes future enabled cues once, in cue-list order, crossing at most three frame counts per update.
+- Stop/Escape cancels unsent commands. A command already delivered to ProPresenter cannot be recalled.
+- Loss/frozen timecode for 250 ms, reverse motion, a jump beyond three frames, midnight wrap, stale processing, or input failure disarms the transport. Restoration does **not** re-arm it.
+- Arming at/after a cue skips it. Rewind before it and arm again to replay it. Rehearsal repeats and song jumps deliberately require re-arming.
+- A failed or late command stops the queue; triggers are never retried automatically.
+- Before live Follow, ProCue fetches referenced presentations and verifies that each enabled cue's slide index exists and is enabled. This does not detect content changes or slide reordering; rehearse after editing presentations.
+- ProPresenter event recording stamps the latest frame from the selected timecode source when a slide-change notification is received. API/event and frame-decoding latency remain; repeated presses of the already-active slide may not be emitted by ProPresenter. Use ProCue buttons to record repeated triggers reliably.
+- Targets use presentation UUID + zero-based slide index. The UI displays one-based slide numbers. Do not reorder/delete slides after recording without updating and rehearsing the cues.
+- ProCue records presentation-layer slide changes. It does not capture announcements, clears, macros, media-only actions, or native ProPresenter timeline data.
+- Cue editing is disabled while armed; changing timecode source disarms cues. Rate changes require an empty show to avoid silent retiming.
+- Recovery saves atomically to `~/Library/Application Support/ProCue/Recovery.procue` after edits. On restart it opens as an unsaved working copy. Named show files change only on Save. No live output or armed state is restored.
+
+## Validation status
+
+See [VALIDATION.md](Docs/VALIDATION.md) for executed checks and the remaining hardware rehearsal. Software test success does not establish measured Dante-to-screen timing or compatibility with every ProPresenter 7 release.
+
+## Sources and licenses
+
+- [Official ProPresenter API](https://openapi.propresenter.com/) — the schema used here is saved in `Docs/ProPresenter.openapi.json`.
+- [ProPresenter 7.9 API introduction](https://www.youtube.com/watch?v=CuopmLttlBU).
+- [libltc](https://github.com/x42/libltc/tree/v1.3.2), LGPL-3.0-or-later — see [third-party notices](Docs/THIRD_PARTY_NOTICES.md).
+
+
+## Arrangement and show controls (0.2.0)
+
+ProCue follows the presentation and arrangement selected in ProPresenter, including repeated groups in playlist-specific arrangements. New cues retain the playlist item and arrangement IDs. Large Back/Next buttons (⌘← / ⌘→) navigate enabled slides without wrapping. Display offers Workspace, Compact Show, Expanded Show, and Always on Top.
+
+Version 2 show files retain arrangement context. Version 1 files remain readable, but their existing cues cannot infer which arrangement was intended; re-record old non-Master cues. The installed ProPresenter 22 API's playlist slide endpoint is required for playlist-aware triggering; older ProPresenter versions must be checked against their local API documentation.

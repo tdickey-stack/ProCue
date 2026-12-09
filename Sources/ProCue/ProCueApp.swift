@@ -1,0 +1,72 @@
+import AppKit
+import SwiftUI
+import ProCueCore
+
+final class ProCueDelegate: NSObject, NSApplicationDelegate {
+    var model: AppModel?
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model else { return .terminateNow }
+        if model.isArmed {
+            let alert = NSAlert(); alert.messageText = "Stop ProCue and quit?"
+            alert.informativeText = "Recording or playback is armed. Quitting stops cue execution."
+            alert.addButton(withTitle: "Stop and Quit"); alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        }
+        model.shutdown(); return .terminateNow
+    }
+}
+
+@main struct ProCueApp: App {
+    @StateObject private var model = AppModel()
+    @NSApplicationDelegateAdaptor(ProCueDelegate.self) private var delegate
+    var body: some Scene {
+        WindowGroup("ProCue") {
+            ContentView(model: model)
+                .preferredColorScheme(.dark)
+                .onAppear { delegate.model = model; _ = model.updater }
+        }
+        .defaultSize(width: 1320, height: 900)
+        .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                CheckForUpdatesButton(model: model, updater: model.updater)
+                Divider()
+            }
+            CommandGroup(replacing: .newItem) {
+                Button("New Show") { model.newShow() }.keyboardShortcut("n").disabled(model.isArmed)
+                Button("Open Show…") { model.openShow() }.keyboardShortcut("o").disabled(model.isArmed)
+                Divider()
+                Button("Save Show") { model.save() }.keyboardShortcut("s")
+                Button("Save Show As…") { model.save(as: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
+            }
+            CommandMenu("Display") {
+                Picker("Layout", selection: $model.layout) {
+                    ForEach(DisplayLayout.allCases) { Text($0.rawValue).tag($0) }
+                }
+                Divider()
+                Toggle("Always on Top", isOn: $model.alwaysOnTop)
+            }
+            CommandMenu("Transport") {
+                Button("Previous Slide") { model.previousSlideAction() }.keyboardShortcut(.leftArrow, modifiers: [.command]).disabled(!model.canNavigateSlides || model.previousSlide == nil)
+                Button("Next Slide") { model.nextSlideAction() }.keyboardShortcut(.rightArrow, modifiers: [.command]).disabled(!model.canNavigateSlides || model.nextSlide == nil)
+                Divider()
+                Button("Record Cues") { model.arm(.record) }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(!model.canRecord || model.isArmed)
+                Button("Follow Timecode") { model.arm(.follow) }.keyboardShortcut("p", modifiers: [.command, .shift]).disabled(!model.canFollow || model.isArmed)
+                Button(model.clockRunning ? "Pause Internal Clock" : "Start Internal Clock") { model.toggleClock() }.keyboardShortcut("t", modifiers: [.command, .shift]).disabled(!model.usesInternalClock || model.operationBlocked)
+                Button("Reset Internal Clock") { model.resetClock() }.disabled(!model.usesInternalClock || model.operationBlocked)
+                Button("Stop All Cues") { model.stop() }.keyboardShortcut(.escape, modifiers: [])
+            }
+            CommandGroup(replacing: .help) {
+                Button("Open Rehearsal Demo") { model.loadDemo() }.disabled(model.isArmed)
+                Button("ProCue Setup Guide") {
+                    if let url = Bundle.main.url(forResource: "Operator Guide", withExtension: "html") { NSWorkspace.shared.open(url) }
+                }
+            }
+        }
+    }
+}

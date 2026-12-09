@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ProCue · Test on Another Mac</title>
+<style>body{font:17px/1.65 -apple-system,BlinkMacSystemFont,sans-serif;max-width:800px;margin:55px auto;padding:0 25px;color:#192034}h1{font-size:36px;letter-spacing:-1px}h2{font-size:22px;margin-top:35px}li{margin:10px 0}a{color:#6152c5}.note{background:#f1efff;border-left:4px solid #8d7be4;padding:15px 20px}code{font:14px ui-monospace,monospace;background:#eff0f4;padding:3px 5px}</style>
+<h1>ProCue 0.4.0<br>Test on another Mac</h1>
+<p>This package contains a standalone universal app for <strong>Apple Silicon and Intel Macs running macOS 13 or later</strong>. It includes the LTC library, app icon, and offline documentation. No Xcode, Homebrew, separate libltc installation, or internet connection is needed to use it. Windows is not supported.</p>
+<h2>Installing and updating</h2>
+<p>Open the DMG, drag ProCue onto Applications, eject the image, and launch ProCue from Applications. This test build is not Apple-notarized; first launch may require System Settings → Privacy &amp; Security → Open Anyway.</p>
+<p>For future releases, choose <strong>ProCue → Check for Updates…</strong>, also available in the workspace’s More menu. Stop cues and stop LTC input or pause the internal clock first. The updater shows release notes, download progress, then <strong>Install and Relaunch</strong>. Updates and their feed are signed and verified. Your working show is saved and reopens disarmed with Dry run on.</p>
+<p>Checks are manual: there are no background checks, silent updates, or analytics. An internet connection is needed to check/download updates; recording and playback remain fully local. ProCue 0.3.0 and earlier need the one-time DMG install to gain this updater.</p>
+<h2>Install the test build</h2>
+<ol>
+<li>Download <code>ProCue-0.4.0-macOS-Universal.dmg</code> from <a href="https://github.com/tdickey-stack/ProCue/releases/latest">GitHub Releases</a>, or transfer it using AirDrop or a USB drive.</li>
+<li>Open the DMG and drag <strong>ProCue</strong> onto <strong>Applications</strong>. Eject the image and launch the installed copy. The offline guide is available from Help.</li>
+<li>Open ProCue. This development build is ad-hoc signed and has <strong>not been notarized by Apple</strong>. If macOS blocks it because the developer cannot be verified, review the warning, then use <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> for this app if you choose to run it. Managed Macs may require administrator approval. See <a href="https://support.apple.com/en-us/102445">Apple's instructions</a>.</li>
+<li>When starting LTC input, grant ProCue microphone access. This permission is required for audio-device input, including Dante. The app does not record or upload the incoming audio.</li>
+</ol>
+<h2>Try it without production equipment</h2>
+<p>Choose <strong>Help → Open Rehearsal Demo</strong>, click <strong>Start Clock</strong>, then <strong>Follow Timecode</strong> before the first cue at <code>01:00:00:00</code>. There are ten seconds of pre-roll. Rehearsal mode blocks all outgoing slide commands and does not require ProPresenter or a Dante device.</p>
+<h2>Test your own show without LTC</h2>
+<p>Exit the demo, open or create a show, connect ProPresenter locally, and choose <strong>Timecode source → Internal Clock</strong>. Set a start time (or choose 5 Seconds Before First Cue), then Start Clock and Record or Follow Timecode. Both recording workflows work; turn Dry run off while disarmed to test real slide output. The internal clock supports every listed rate through 60 fps and sends no LTC audio to other apps.</p>
+<h2>Test with ProPresenter and real LTC</h2>
+<ol>
+<li>Install/run ProPresenter on this same test Mac. ProCue's local API connection cannot control ProPresenter on a different Mac.</li>
+<li>Exit the demo and start a new show, or open a saved <code>.procue</code> show. Choose <strong>Auto Detect</strong> for the LTC rate, or Match Show Rate and the actual Playback rate. Allow at least three seconds of pre-roll for acquisition.</li>
+<li>Enable Network in ProPresenter Settings and enter its main <strong>Port</strong> in ProCue. This is the HTTP API port; do not use the separately listed TCP/IP port. Connect.</li>
+<li>Install/configure the appropriate Dante software or other CoreAudio interface separately, route the LTC, then select the input device and channel in ProCue. Device selections and permissions are local to each Mac.</li>
+<li>Start LTC input, confirm LOCKED, record a short pass, and verify with Dry run enabled before trying live output.</li>
+</ol>
+<p><strong>Moving an existing show:</strong> copy its named <code>.procue</code> file as well as the matching ProPresenter presentations/media. Cues identify presentations by UUID and slides by position. If ProPresenter assigns new UUIDs, or you change slide order, the old cues will need to be recorded or corrected for that Mac.</p>
+<div class="note"><strong>Testing status:</strong> Apple Silicon build and native rehearsal controls have been exercised. The Intel slice is cross-compiled and structurally verified; a physical Intel Mac and macOS 13 have not been tested. Real Dante capture and ProPresenter display timing still need a full production rehearsal.</div>
+<p>For recording workflows and transport behavior, open <a href="Operator%20Guide.html">Operator Guide.html</a>, also available from ProCue's Help menu.</p>
+</html>

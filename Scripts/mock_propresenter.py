@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Local API fixture. Never connects to, launches, or controls real ProPresenter."""
+import argparse
+import json
+import time
+import socketserver
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+IDENTITY = {"uuid": "773A1322-AF64-4A04-B471-71DA0D553489", "name": "Christmas", "index": 0}
+PRESENTATION = {"id": IDENTITY, "groups": [{"name": "Verse", "slides": [
+    {"text": title, "label": "", "enabled": True} for title in ["One", "Two", "Three"]
+]}]}
+current = 0
+
+
+class RawTCPHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.settimeout(3)
+        self.request.recv(4096)
+        # Matches the raw TCP/IP API response when it is mistakenly sent HTTP.
+        self.request.sendall(b'{"error":"400 Bad Request","url":""}\r\n')
+
+
+def status(index):
+    return {"presentation_index": {"index": index, "presentation_id": IDENTITY}}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def send_json(self, value, code=200):
+        body = json.dumps(value).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        global current
+        if self.path == "/version":
+            self.send_json({"host_description": "ProPresenter mock", "api_version": "v1"})
+        elif self.path == "/v1/presentation/focused":
+            self.send_json(IDENTITY)
+        elif self.path == f"/v1/presentation/{IDENTITY['uuid']}":
+            # Observed ProPresenter 22 response: the presentation object is wrapped.
+            self.send_json({"presentation": PRESENTATION})
+        elif self.path.endswith("/trigger"):
+            expected_prefix = f"/v1/presentation/{IDENTITY['uuid']}/"
+            if not self.path.startswith(expected_prefix):
+                self.send_json({}, 404)
+                return
+            current = int(self.path.split("/")[-2])
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif self.path == "/v1/presentation/slide_index":
+            self.send_json(status(current))
+        elif self.path == "/v1/presentation/slide_index?chunked=true":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for index in range(3):
+                payload = (json.dumps(status(index), indent=2) + "\r\n\r\n").encode()
+                for offset in range(0, len(payload), 17):
+                    part = payload[offset:offset + 17]
+                    self.wfile.write(f"{len(part):X}\r\n".encode() + part + b"\r\n")
+                    self.wfile.flush()
+                time.sleep(0.04)
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+        elif self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/version")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            self.send_json({}, 404)
+
+
+class MissingPresentationHandler(Handler):
+    def do_GET(self):
+        if self.path == f"/v1/presentation/{IDENTITY['uuid']}":
+            self.send_json({}, 404)
+        else:
+            super().do_GET()
+
+
+ARRANGEMENT_ID = "11111111-1111-4111-8111-111111111111"
+PLAYLIST_ID = "22222222-2222-4222-8222-222222222222"
+ITEM_ID = "33333333-3333-4333-8333-333333333333"
+ARRANGED = {"id": IDENTITY, "current_arrangement": IDENTITY["uuid"], "groups": [
+    {"uuid": "A", "name": "Verse", "slides": [
+        {"text": "One", "label": "", "enabled": True}, {"text": "Disabled", "label": "", "enabled": False}]},
+    {"uuid": "B", "name": "Chorus", "slides": [{"text": "Three", "label": "", "enabled": True}]}],
+    "arrangements": [{"id": IDENTITY, "groups": ["A", "B"]},
+                     {"id": {"uuid": ARRANGEMENT_ID, "name": "Selected rehearsal"}, "groups": ["A", "B", "A"]}]}
+
+
+class ArrangementHandler(Handler):
+    item_index = 1
+    changed_arrangement = False
+    missing_item = False
+    legacy = False
+    triggers = []
+
+    def item(self):
+        return {"id": {"uuid": ITEM_ID, "name": "Christmas", "index": self.item_index},
+                "presentation_info": {"presentation_uuid": IDENTITY["uuid"],
+                                      "arrangement_uuid": IDENTITY["uuid"] if self.changed_arrangement else ARRANGEMENT_ID},
+                "destination": "presentation"}
+
+    def selection(self):
+        value = {"playlist": {"uuid": PLAYLIST_ID, "name": "Show"}, "item": self.item()["id"]}
+        if not self.legacy:
+            value["playlist_item"] = self.item()
+        return value
+
+    def do_GET(self):
+        cls = type(self)
+        if self.path == "/fixture/reset":
+            cls.item_index = 1; cls.changed_arrangement = False; cls.missing_item = False; cls.legacy = False; cls.triggers = []
+            self.send_json({})
+        elif self.path == "/fixture/reorder":
+            cls.item_index = 6; self.send_json({})
+        elif self.path == "/fixture/change-arrangement":
+            cls.changed_arrangement = True; self.send_json({})
+        elif self.path == "/fixture/remove":
+            cls.missing_item = True; self.send_json({})
+        elif self.path == "/fixture/legacy":
+            cls.legacy = True; self.send_json({})
+        elif self.path == "/fixture/triggers": self.send_json(cls.triggers)
+        elif self.path == "/v1/playlist/focused": self.send_json(self.selection())
+        elif self.path == "/v1/playlist/active": self.send_json({"presentation": self.selection()})
+        elif self.path == f"/v1/playlist/{PLAYLIST_ID}":
+            self.send_json({"id": {"uuid": PLAYLIST_ID, "name": "Show"}, "items": [] if self.missing_item else [self.item()]})
+        elif self.path == f"/v1/presentation/{IDENTITY['uuid']}": self.send_json({"presentation": ARRANGED})
+        elif self.path == "/v1/presentation/active":
+            self.send_json({"presentation": {**ARRANGED, "current_arrangement": ARRANGEMENT_ID}})
+        elif self.path.endswith("/trigger"):
+            # A wrong route is recorded too, so tests cannot silently pass after a fallback.
+            cls.triggers.append(self.path)
+            self.send_json({})
+        else: super().do_GET()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port-file", type=Path, required=True)
+    parser.add_argument("--tcp-port-file", type=Path)
+    parser.add_argument("--arrangement-port-file", type=Path)
+    parser.add_argument("--missing-presentation-port-file", type=Path)
+    args = parser.parse_args()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    args.port_file.write_text(str(server.server_port))
+    if args.arrangement_port_file:
+        arrangement_server = ThreadingHTTPServer(("127.0.0.1", 0), ArrangementHandler)
+        args.arrangement_port_file.write_text(str(arrangement_server.server_port))
+        threading.Thread(target=arrangement_server.serve_forever, daemon=True).start()
+    if args.missing_presentation_port_file:
+        missing_server = ThreadingHTTPServer(("127.0.0.1", 0), MissingPresentationHandler)
+        args.missing_presentation_port_file.write_text(str(missing_server.server_port))
+        threading.Thread(target=missing_server.serve_forever, daemon=True).start()
+    if args.tcp_port_file:
+        tcp_server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), RawTCPHandler)
+        tcp_server.daemon_threads = True
+        args.tcp_port_file.write_text(str(tcp_server.server_address[1]))
+        threading.Thread(target=tcp_server.serve_forever, daemon=True).start()
+    server.serve_forever()

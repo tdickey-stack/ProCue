@@ -1,0 +1,346 @@
+import SwiftUI
+import ProCueCore
+
+private let accent = Color(red: 0.62, green: 0.56, blue: 1)
+private let mint = Color(red: 0.32, green: 0.88, blue: 0.72)
+private let panel = Color(red: 0.095, green: 0.105, blue: 0.135)
+
+struct ContentView: View {
+    @ObservedObject var model: AppModel
+    @State private var showLog = false
+    var body: some View {
+        Group {
+            if model.layout == .workspace { workspace }
+            else { ShowView(model: model) }
+        }
+        .disabled(model.updateInProgress)
+        .frame(minWidth: model.layout.minimumSize.width, minHeight: model.layout.minimumSize.height)
+        .background(WindowPresentation(layout: model.layout, floating: model.alwaysOnTop))
+        .alert("ProCue", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
+            Button("OK", role: .cancel) { model.errorMessage = nil }
+        } message: { Text(model.errorMessage ?? "") }
+    }
+    private var workspace: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            HStack(alignment: .top, spacing: 0) {
+                VStack(spacing: 18) {
+                    clockPanel
+                    cueList
+                    slidePanel
+                    DisclosureGroup(isExpanded: $showLog) {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 5) {
+                                ForEach(model.logs.prefix(100)) { entry in
+                                    HStack(alignment: .top, spacing: 12) {
+                                        Text(entry.time, style: .time).foregroundStyle(.secondary).frame(width: 85, alignment: .leading)
+                                        Text(entry.message).textSelection(.enabled)
+                                    }.font(.system(size: 11, design: .monospaced))
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(height: 105).padding(.top, 8)
+                    } label: {
+                        HStack { Text("Activity").font(.system(size: 12, weight: .semibold)); Spacer(); Text(model.logs.first?.message ?? "Ready for rehearsal").lineLimit(1).font(.system(size: 11)).foregroundStyle(.secondary) }
+                    }
+                }.padding(22).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                Divider()
+                inspector.frame(width: 295)
+            }
+            Divider()
+            footer
+        }
+        .background(Color(red: 0.055, green: 0.065, blue: 0.085))
+        .tint(accent)
+    }
+    private var header: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "waveform.path").font(.system(size: 25, weight: .bold)).foregroundStyle(accent)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text("ProCue").font(.system(size: 21, weight: .bold))
+                    Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development")
+                        .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                }
+                Text("TIMECODE · SLIDE CONTROL").font(.system(size: 8, weight: .bold)).tracking(1.6).foregroundStyle(.secondary)
+            }
+            Rectangle().fill(.white.opacity(0.12)).frame(width: 1, height: 30).padding(.horizontal, 8)
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("Show name", text: Binding(get: { model.show.name }, set: { if model.show.name != $0 { model.show.name = $0; model.changed() } }))
+                    .font(.system(size: 13, weight: .semibold)).textFieldStyle(.plain).disabled(model.isArmed)
+                Text(model.showURL?.lastPathComponent ?? (model.dirty ? "Working copy · autosaved locally" : "New show"))
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+            }.frame(maxWidth: 290, alignment: .leading)
+            Spacer()
+            DisplayMenu(model: model)
+            Button { model.openShow() } label: { Image(systemName: "folder"); Text("Open") }.disabled(model.isArmed)
+            Button { model.save() } label: { Image(systemName: "square.and.arrow.down"); Text(model.dirty ? "Save…" : "Save") }
+            Menu {
+                CheckForUpdatesButton(model: model, updater: model.updater)
+                Divider()
+                Button("New Show") { model.newShow() }; Button("Open Rehearsal Demo") { model.loadDemo() } } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 25).disabled(model.isArmed)
+        }.buttonStyle(.bordered).padding(.horizontal, 24).padding(.vertical, 18)
+    }
+    private var clockPanel: some View {
+        VStack(spacing: 15) {
+            HStack {
+                badge(model.timecodeHeading, color: model.usesInternalClock ? .orange : accent)
+                Spacer()
+                Circle().fill(model.locked ? mint : .orange).frame(width: 6, height: 6)
+                Text(model.timecodeState)
+                    .font(.system(size: 10, weight: .bold)).tracking(1).foregroundStyle(model.locked ? mint : .secondary)
+                Text(model.show.rate.title).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).padding(.leading, 10)
+            }
+            Text(model.clockText)
+                .font(.system(size: 66, weight: .medium, design: .monospaced)).tracking(2)
+                .foregroundStyle(model.locked ? Color.white : Color.white.opacity(0.38))
+                .minimumScaleFactor(0.6).lineLimit(1)
+                .accessibilityLabel("Timecode \(model.clockText)")
+            HStack(spacing: 10) {
+                Button { model.arm(.record) } label: {
+                    Label(model.mode == .record ? "Recording" : "Record", systemImage: "record.circle")
+                        .frame(width: 108, height: 26)
+                }.tint(model.mode == .record ? .red : nil).disabled((!model.canRecord || model.isArmed) && model.mode != .record)
+                Button { model.arm(.follow) } label: {
+                    Label(model.mode == .follow ? "Following" : "Follow Timecode", systemImage: "play.fill").frame(width: 130, height: 26)
+                }.tint(model.mode == .follow ? mint : accent).disabled((!model.canFollow || model.isArmed) && model.mode != .follow)
+                Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill").frame(width: 75, height: 26) }
+                    .keyboardShortcut(.escape, modifiers: [])
+                Spacer()
+                if model.usesInternalClock {
+                    Button { model.resetClock() } label: { Image(systemName: "arrow.counterclockwise") }.help("Reset clock to the selected start time; stops recording and playback").disabled(model.operationBlocked)
+                    Button(model.clockRunning ? "Pause Clock" : "Start Clock") { model.toggleClock() }.disabled(model.operationBlocked)
+                }
+            }.buttonStyle(.borderedProminent).controlSize(.large)
+            HStack(spacing: 8) {
+                Image(systemName: model.dryRun || model.simulation ? "eye" : "bolt.fill")
+                Text(model.dryRun || model.simulation ? "DRY RUN · Slide commands stay inside ProCue" : "LIVE OUTPUT · ProCue controls ProPresenter")
+                    .font(.system(size: 10, weight: .semibold)).tracking(0.4)
+                Spacer()
+            }.foregroundStyle(model.dryRun || model.simulation ? .orange : mint)
+        }.padding(20).background(panel, in: RoundedRectangle(cornerRadius: 12))
+    }
+    private var cueList: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("Cue list").font(.system(size: 15, weight: .semibold))
+                Text("\(model.show.cues.count)").font(.system(size: 10, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 3).background(.white.opacity(0.08), in: Capsule())
+                Spacer()
+                if let next = model.nextCue {
+                    Text("NEXT  \(Timecode(frameNumber: next.frame + model.show.playbackOffsetFrames, rate: model.show.rate).description)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced)).foregroundStyle(mint)
+                }
+                Button { model.deleteSelected() } label: { Image(systemName: "trash") }.buttonStyle(.borderless).disabled(model.selectedCue == nil || model.isArmed).help("Delete selected cue")
+            }
+            if model.show.cues.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "list.bullet.rectangle").font(.system(size: 30)).foregroundStyle(accent.opacity(0.7))
+                    Text("Your next rehearsal becomes the cue list.").font(.system(size: 14, weight: .medium))
+                    Text("Connect ProPresenter, lock to LTC, then press Record.\nSlide changes will appear here with their timecode.").font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Button("Try the rehearsal demo") { model.loadDemo() }.padding(.top, 4)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).background(panel.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+            } else {
+                Table(model.sortedCues, selection: $model.selectedCue) {
+                    TableColumn("") { cue in
+                        Image(systemName: cue.id == model.lastFired ? "checkmark.circle.fill" : cue.enabled ? "circle.fill" : "circle")
+                            .font(.system(size: cue.id == model.lastFired ? 12 : 6)).foregroundStyle(cue.id == model.lastFired ? mint : cue.enabled ? accent : .secondary)
+                    }.width(18)
+                    TableColumn("TIMECODE") { cue in
+                        Text(Timecode(frameNumber: cue.frame, rate: model.show.rate).description).font(.system(size: 12, weight: .medium, design: .monospaced))
+                    }.width(115)
+                    TableColumn("CUE") { cue in Text(cue.label).lineLimit(1).foregroundStyle(cue.enabled ? .primary : .secondary) }
+                    TableColumn("PRESENTATION") { cue in Text(cue.target.presentationName).font(.system(size: 11)).foregroundStyle(.secondary) }
+                    TableColumn("SLIDE") { cue in Text("\(cue.target.slideIndex + 1)").font(.system(size: 12, design: .monospaced)) }.width(45)
+                }.clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+        }.frame(minHeight: 200, maxHeight: .infinity)
+    }
+    private var slidePanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.presentation?.id.name ?? "ProPresenter slides").font(.system(size: 13, weight: .semibold))
+                    if let presentation = model.presentation {
+                        Text("\(presentation.arrangementName) · \(presentation.slides.count) slides · Follows ProPresenter selection")
+                            .font(.system(size: 10)).foregroundStyle(mint)
+                    }
+                }
+                Spacer()
+                Button { model.loadFocused() } label: { Label("Load Focused", systemImage: "arrow.clockwise") }.font(.system(size: 11)).disabled(!model.connected || model.isArmed || model.operationBlocked || model.simulation)
+            }
+            if let presentation = model.presentation {
+                SlideTransport(model: model)
+                ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 9) {
+                        ForEach(presentation.slides) { slide in
+                            Button { model.triggerSlide(slide) } label: {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack { Text(String(format: "%02d", slide.index + 1)).foregroundStyle(accent); Spacer(); Text(slide.group).lineLimit(1).foregroundStyle(.secondary) }.font(.system(size: 9, weight: .bold))
+                                    Text(slide.title).font(.system(size: 12, weight: .medium)).lineLimit(3).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                }.padding(12).frame(width: 158, height: 92).background(model.currentSlideIndex == slide.index ? accent.opacity(0.22) : panel, in: RoundedRectangle(cornerRadius: 8))
+                            }.buttonStyle(.plain).disabled(!slide.enabled || !model.canNavigateSlides).id(slide.index)
+                        }
+                    }
+                }.frame(height: 107)
+                    .onChange(of: model.currentSlideIndex) { index in if let index { proxy.scrollTo(index, anchor: .center) } }
+                }
+            } else {
+                HStack {
+                    Image(systemName: "rectangle.on.rectangle").foregroundStyle(.secondary)
+                    Text("Select a presentation in ProPresenter, then click Load Focused.").font(.system(size: 12)).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, minHeight: 74).background(panel.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+    }
+    private var inspector: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 12) {
+                    sectionLabel("01", "Timecode source")
+                    if model.simulation {
+                        Label("Rehearsal demo", systemImage: "testtube.2").foregroundStyle(.orange)
+                        Text("Demo clock and slides. Live output is disabled.").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Button("Exit Rehearsal") { model.exitDemo() }
+                    } else {
+                        Picker("Source", selection: Binding(get: { model.timecodeSource }, set: { model.changeTimecodeSource($0) })) {
+                            ForEach(TimecodeSource.allCases) { Text($0.rawValue).tag($0) }
+                        }.labelsHidden().disabled(model.operationBlocked)
+                    }
+                    if !model.usesInternalClock {
+                        Picker("Device", selection: $model.deviceUID) {
+                            Text("Select audio input").tag("")
+                            ForEach(model.devices) { Text($0.name).tag($0.uid) }
+                        }.labelsHidden().disabled(model.inputRunning || model.isArmed || model.operationBlocked)
+                        HStack {
+                            Picker("Channel", selection: $model.channel) {
+                                ForEach(0..<(model.selectedDevice?.channels ?? 1), id: \.self) { Text("\($0 + 1)").tag($0) }
+                            }.disabled(model.inputRunning || model.isArmed || model.operationBlocked)
+                            Button { model.refreshDevices() } label: { Image(systemName: "arrow.clockwise") }.disabled(model.inputRunning || model.operationBlocked).help("Refresh audio devices")
+                        }
+                        Picker("LTC rate", selection: Binding(get: { model.autoDetectRate }, set: { model.setAutoDetectRate($0) })) {
+                            Text("Auto Detect").tag(true)
+                            Text("Match Show Rate").tag(false)
+                        }.disabled(model.inputRunning || model.isArmed || model.operationBlocked)
+                        if let rate = model.detectedRate {
+                            Text("Detected: \(rate.title) LTC").font(.system(size: 11, weight: .medium)).foregroundStyle(mint)
+                        }
+                    }
+                    Picker("Show rate", selection: Binding(get: { model.show.rate }, set: { model.changeRate($0) })) {
+                        ForEach(FrameRate.allCases) { Text($0.title).tag($0) }
+                    }.disabled(!model.canChangeRate || (!model.usesInternalClock && model.autoDetectRate))
+                    if !model.show.cues.isEmpty {
+                        Text("Cue timing keeps this show’s rate fixed. Auto Detect verifies the source; it never retimes saved cues.").font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                    if !model.usesInternalClock {
+                        Text(model.autoDetectRate ? "Play steady LTC for about 2 seconds. Auto sets an empty show’s rate. For rates above 30 fps, choose Match Show Rate." : "The source must match this show’s rate. Allow about 2 seconds to verify the signal.")
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                        if model.show.rate.ltcFrameMultiplier == 2 {
+                            Text("\(model.show.rate.title) uses \(model.show.rate.ltcRate.title) LTC, with two-frame input resolution.").font(.system(size: 10)).foregroundStyle(.orange)
+                        }
+                        HStack(spacing: 8) {
+                            ProgressView(value: Double(min(model.peak, 1))).tint(model.peak > 0.97 ? .red : mint)
+                            Text(model.peak > 0.0001 ? String(format: "%.0f dB", 20 * log10(model.peak)) : "−∞ dB")
+                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary).frame(width: 48)
+                        }
+                        Button(model.inputRunning ? "Stop Input" : "Start LTC Input") { model.inputRunning ? model.stopInput() : model.startInput() }.frame(maxWidth: .infinity).disabled(model.selectedDevice == nil || model.operationBlocked)
+                        Text(model.sampleRate > 0 && model.inputRunning ? "\(Int(model.sampleRate)) Hz · Input only · No audio monitoring" : "Route Playback’s LTC to a dedicated Dante input channel.")
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                    } else if !model.simulation {
+                        Text("Test your real show without an audio source. Record and follow cues using ProPresenter as usual.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                        HStack {
+                            TextField("Reset to HH:MM:SS:FF", text: $model.internalStartText)
+                                .font(.system(size: 12, design: .monospaced)).textFieldStyle(.roundedBorder)
+                                .accessibilityLabel("Internal clock reset time")
+                                .onSubmit { model.locateInternalClock() }
+                            Button("Set") { model.locateInternalClock() }.disabled(model.operationBlocked)
+                        }
+                        Button("5 Seconds Before First Cue") { model.locateBeforeFirstCue() }
+                            .font(.system(size: 11)).disabled(model.sortedCues.first(where: \.enabled) == nil || model.operationBlocked)
+                        Text("Start / Pause above. Set or Reset stops the clock and disarms cues. No LTC audio is transmitted.")
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                }
+                Divider()
+                VStack(alignment: .leading, spacing: 12) {
+                    sectionLabel("02", "ProPresenter")
+                    HStack(spacing: 6) { Circle().fill(model.connected ? mint : .gray).frame(width: 6, height: 6); Text(model.connection).font(.system(size: 11)).lineLimit(2) }
+                    HStack {
+                        Text("127.0.0.1 :").font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                        TextField("HTTP port", text: $model.port).textFieldStyle(.roundedBorder).disabled(model.connected || model.connecting)
+                            .help("Use ProPresenter's main Network Port for its HTTP API.")
+                    }
+                    Button(model.connected ? "Disconnect" : model.connecting ? "Connecting…" : "Connect") { model.connected ? model.disconnect() : model.connect() }.disabled(model.connecting || model.simulation)
+                    Text("Use Settings → Network → Port for the HTTP API. The separate TCP/IP port is not used by ProCue.").font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+                Divider()
+                VStack(alignment: .leading, spacing: 12) {
+                    sectionLabel("03", "Recording & output")
+                    Picker("Record using", selection: $model.recordSource) { ForEach(RecordSource.allCases) { Text($0.rawValue).tag($0) } }.labelsHidden().disabled(model.isArmed)
+                    if model.recordSource == .proPresenter {
+                        Text(model.streamReady ? "Slide-change events connected. Repeated clicks on the same active slide may not produce an event." : "Connect ProPresenter to receive slide-change events.").font(.system(size: 10)).foregroundStyle(.secondary)
+                    } else {
+                        Text("Use the large Back / Next buttons or ⌘← / ⌘→. Each press records the current timecode frame. Start triggers the first enabled slide.").font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                    Toggle("Dry run", isOn: Binding(get: { model.dryRun }, set: model.setDryRun)).disabled(model.isArmed || model.simulation || model.operationBlocked)
+                    Text("Dry run suppresses commands from ProCue. Clicks inside ProPresenter still control its output.").font(.system(size: 10)).foregroundStyle(.secondary)
+                    HStack {
+                        Text("Playback offset").font(.system(size: 11))
+                        Spacer()
+                        TextField("0", value: Binding(get: { model.show.playbackOffsetFrames }, set: { let value = min(300, max(-300, $0)); if value != model.show.playbackOffsetFrames { model.show.playbackOffsetFrames = value; model.changed() } }), format: .number).frame(width: 44).textFieldStyle(.roundedBorder)
+                        Text("fr").font(.system(size: 10)).foregroundStyle(.secondary)
+                    }.disabled(model.isArmed)
+                    Text("Negative = earlier · Positive = later").font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+                if let cue = model.show.cues.first(where: { $0.id == model.selectedCue }) {
+                    Divider()
+                    CueEditor(cue: cue, rate: model.show.rate, commit: model.updateCue).id(cue.id).disabled(model.isArmed)
+                }
+            }.padding(20)
+        }.background(panel.opacity(0.35))
+    }
+    private var footer: some View {
+        HStack(spacing: 9) {
+            Circle().fill(model.mode == .record ? .red : model.mode == .follow ? mint : .gray).frame(width: 6, height: 6)
+            Text(model.mode.rawValue.uppercased()).font(.system(size: 10, weight: .bold)).tracking(0.8)
+            Text(model.status).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+            Spacer()
+            Text("ESC  STOP").font(.system(size: 9, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
+        }.padding(.horizontal, 24).padding(.vertical, 12)
+    }
+    private func badge(_ text: String, color: Color) -> some View {
+        Text(text).font(.system(size: 9, weight: .bold)).tracking(1.4).foregroundStyle(color)
+    }
+    private func sectionLabel(_ number: String, _ title: String) -> some View {
+        HStack(spacing: 9) { Text(number).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(accent); Text(title).font(.system(size: 13, weight: .semibold)) }
+    }
+}
+
+private struct CueEditor: View {
+    let cue: Cue
+    let rate: FrameRate
+    let commit: (Cue) -> Void
+    @State private var label = ""
+    @State private var time = ""
+    @State private var slide = 1
+    @State private var enabled = true
+    @State private var error: String?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Selected cue").font(.system(size: 13, weight: .semibold))
+            TextField("Label", text: $label).textFieldStyle(.roundedBorder)
+            TextField("HH:MM:SS:FF", text: $time).font(.system(size: 12, design: .monospaced)).textFieldStyle(.roundedBorder)
+            HStack { Text("Slide").font(.system(size: 11)); TextField("Slide", value: $slide, format: .number).textFieldStyle(.roundedBorder); Toggle("Enabled", isOn: $enabled) }
+            if let error { Text(error).font(.system(size: 10)).foregroundStyle(.red) }
+            Button("Apply Changes") {
+                do {
+                    let tc = try Timecode(time, rate: rate)
+                    guard slide > 0 else { error = "Slide numbers start at 1."; return }
+                    var edited = cue; edited.label = label; edited.frame = tc.frameNumber; edited.target.slideIndex = slide - 1; edited.enabled = enabled
+                    commit(edited); error = nil
+                } catch { self.error = error.localizedDescription }
+            }
+        }.onAppear { label = cue.label; time = Timecode(frameNumber: cue.frame, rate: rate).description; slide = cue.target.slideIndex + 1; enabled = cue.enabled }
+    }
+}
