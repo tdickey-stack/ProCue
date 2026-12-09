@@ -210,16 +210,63 @@ class RecordingHandler(Handler):
         else: super().do_GET()
 
 
+class FollowHandler(RecordingHandler):
+    """Isolated live-output fixture with deterministic stalls; no real output."""
+    triggers = []
+    condition = threading.Condition()
+    preparation_delay = 0
+    response_delay = 0
+    fail_trigger = False
+
+    def do_GET(self):
+        cls = type(self)
+        if self.path == "/fixture/reset":
+            cls.preparation_delay = 0; cls.response_delay = 0; cls.fail_trigger = False
+        elif self.path == "/fixture/slow-preparation":
+            cls.preparation_delay = 0.25; self.send_json({}); return
+        elif self.path == "/fixture/normal-preparation":
+            cls.preparation_delay = 0; self.send_json({}); return
+        elif self.path == "/fixture/long-preparation":
+            cls.preparation_delay = 0.6; self.send_json({}); return
+        elif self.path == "/fixture/fail-trigger":
+            cls.fail_trigger = True; self.send_json({}); return
+        elif self.path == "/fixture/slow-response":
+            cls.response_delay = 0.65; self.send_json({}); return
+        if self.path == f"/v1/presentation/{IDENTITY['uuid']}":
+            time.sleep(cls.preparation_delay)
+            self.send_json({"presentation": {**PRESENTATION, "current_arrangement": IDENTITY["uuid"]}})
+            return
+        if self.path.endswith("/trigger") and cls.fail_trigger:
+            cls.triggers.append(int(self.path.split("/")[-2]))
+            self.send_json({}, 503); return
+        if self.path.endswith("/trigger") and cls.response_delay:
+            delay = cls.response_delay; cls.response_delay = 0
+            # The command was received, but its response is delayed.
+            with cls.condition:
+                cls.position = int(self.path.split("/")[-2])
+                cls.triggers.append(cls.position); cls.revision += 1; cls.condition.notify_all()
+            time.sleep(delay)
+            try: self.send_json({})
+            except (BrokenPipeError, ConnectionResetError): pass
+            return
+        super().do_GET()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port-file", type=Path, required=True)
     parser.add_argument("--tcp-port-file", type=Path)
     parser.add_argument("--recording-port-file", type=Path)
+    parser.add_argument("--follow-port-file", type=Path)
     parser.add_argument("--arrangement-port-file", type=Path)
     parser.add_argument("--missing-presentation-port-file", type=Path)
     args = parser.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     args.port_file.write_text(str(server.server_port))
+    if args.follow_port_file:
+        follow_server = ThreadingHTTPServer(("127.0.0.1", 0), FollowHandler)
+        args.follow_port_file.write_text(str(follow_server.server_port))
+        threading.Thread(target=follow_server.serve_forever, daemon=True).start()
     if args.recording_port_file:
         recording_server = ThreadingHTTPServer(("127.0.0.1", 0), RecordingHandler)
         args.recording_port_file.write_text(str(recording_server.server_port))

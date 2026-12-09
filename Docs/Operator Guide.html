@@ -2,7 +2,7 @@
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ProCue · Operator Guide</title>
 <style>body{font:16px/1.65 -apple-system,BlinkMacSystemFont,sans-serif;background:#10141c;color:#e9edf5;max-width:880px;margin:60px auto;padding:0 28px}h1{font-size:46px;letter-spacing:-2px;line-height:1.1}h2{margin-top:40px;font-size:23px}h3{font-size:18px}a{color:#b6aaff}code{font:14px ui-monospace,monospace;background:#252b3a;border-radius:5px;padding:3px 6px}strong{color:#fff}.eyebrow{font-size:12px;letter-spacing:3px;color:#b6aaff}.note{border-left:3px solid #a393ff;padding:14px 22px;background:#1b2130;border-radius:0 8px 8px 0}li{margin-bottom:9px}table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid #303746;text-align:left;padding:12px 8px}footer{margin:50px 0;color:#8f99ad;font-size:13px}</style>
-<p class="eyebrow">PROCUE 0.7.4 · REHEARSAL MVP</p>
+<p class="eyebrow">PROCUE 0.7.5 · REHEARSAL MVP</p>
 <h1>Record the rehearsal.<br>Follow the timecode.</h1>
 <p>ProCue turns slide changes into cues stamped against the LTC coming from MultiTracks Playback. On the next pass, it triggers those slides at the same timecode.</p>
 <div class="note"><strong>Start with the built-in demo.</strong> Choose Help → Open Rehearsal Demo, click Start Clock, then Arm Follow before 01:00:00:00. After ten seconds of pre-roll, the four cues run over nine seconds. Rehearsal mode cannot send commands to ProPresenter.</div>
@@ -70,11 +70,14 @@
 <tr><td>LTC disappears or stops advancing for 250 ms</td><td>Remains armed and waits. Resumes automatically after valid advancing LTC returns and locks.</td></tr>
 <tr><td>Timecode reverses, crosses midnight, or jumps more than 3 frames</td><td>Remains armed, waits for stable forward timecode, and restores the latest enabled cue at or before that position, then follows future cues without a backlog.</td></tr>
 <tr><td>Drop-frame flag or measured rate does not match</td><td>Waits while armed. Match Playback and the show frame rate; resumes when the matching rate locks.</td></tr>
-<tr><td>The Mac falls behind by 150 ms</td><td>Disarms instead of firing a burst of late cues.</td></tr>
+<tr><td>The Mac falls behind by 150 ms or the audio queue overflows</td><td>Follow stays armed, discards delayed LTC, and restores only the current cue after fresh timecode locks. Recording stops for these processing faults.</td></tr>
+<tr><td>A ProPresenter arrangement lookup or command response is slow</td><td>Follow checks that the cue is still current immediately before sending. Superseded pending cues are discarded. Command responses have a two-second timeout; no backlog is replayed.</td></tr>
 <tr><td>An API command fails or times out</td><td>Stops the command queue without retrying. Check the actual ProPresenter slide before re-arming.</td></tr>
 <tr><td>ProPresenter event stream ends during external recording</td><td>Stops recording. Reconnect before continuing.</td></tr>
 <tr><td>Mac sleeps, input stops, or device errors</td><td>Stops. Restart the input after recovery.</td></tr>
 </tbody></table>
+
+<p>If playback stops unexpectedly, choose <strong>Help → Copy Playback Diagnostics</strong> before quitting. This copies the current timecode, transport, input and connection state, plus recent activity. Follow stop entries include the timecode and reason. Paste the report when reporting the issue; nothing is uploaded automatically.</p>
 
 <h2>Saving and recovery</h2>
 <p>Save named show files with Command-S. The working show is also saved atomically after edits to <code>~/Library/Application Support/ProCue/Recovery.procue</code>. A recovered show opens disarmed, with Dry run enabled. The recovery file is one working copy, not a version history; save separate files for rehearsal revisions. Append recording adds cues to the current list rather than replacing an earlier take.</p>

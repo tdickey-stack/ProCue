@@ -82,6 +82,7 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
             }
             CommandGroup(replacing: .help) {
                 Button("Startup Setup…") { model.showingSetup = true }
+                Button("Copy Playback Diagnostics") { model.copyPlaybackDiagnostics() }
                 Button("Open Rehearsal Demo") { model.loadDemo() }.disabled(!model.canEditShow)
                 Button("ProCue Setup Guide") {
                     if let url = Bundle.main.url(forResource: "Operator Guide", withExtension: "html") { NSWorkspace.shared.open(url) }

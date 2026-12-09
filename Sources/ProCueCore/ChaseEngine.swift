@@ -34,6 +34,8 @@ public struct ChaseEngine {
         stopReason = reason
         needsChase = mode == .follow
     }
+    /// Refresh output against the next received frame without losing Follow intent.
+    public mutating func requestChase() { if mode == .follow { needsChase = true } }
     public mutating func watchdog(now: TimeInterval) {
         guard let lastAdvance, now - lastAdvance >= lossTimeout else { return }
         suspend("Waiting for advancing timecode.")

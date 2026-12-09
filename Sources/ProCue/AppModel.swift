@@ -307,6 +307,27 @@ struct LogEntry: Identifiable {
         if logs.count > 250 { logs.removeLast(logs.count - 250) }
     }
     func fail(_ error: Error) { errorMessage = error.localizedDescription; log(error.localizedDescription) }
+    var playbackDiagnostics: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+        let formatter = ISO8601DateFormatter()
+        let activity = logs.reversed().map { "\(formatter.string(from: $0.time))  \($0.message)" }.joined(separator: "\n")
+        return """
+        ProCue \(version) playback diagnostics — \(formatter.string(from: Date()))
+        Mode: \(mode.rawValue) | Timecode: \(clockText) | Locked: \(locked)
+        Source: \(timecodeHeading) | Input running: \(inputRunning) | Internal clock running: \(clockRunning)
+        Rate: \(show.rate.title) | Detected: \(detectedRate?.title ?? "none")
+        ProPresenter: \(connection) | Connected: \(connected) | Dry Run: \(outputSuppressed)
+        Manual takeover: \(manualTakeoverActive) | Status: \(status)
+        Error: \(errorMessage ?? "none")
+
+        Recent activity (oldest first):
+        \(activity)
+        """
+    }
+    func copyPlaybackDiagnostics() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(playbackDiagnostics, forType: .string)
+    }
     func refreshDevices() {
         devices = AudioInputDevice.available()
         if deviceUID.isEmpty, let first = devices.first { deviceUID = first.uid }
@@ -351,6 +372,7 @@ struct LogEntry: Identifiable {
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
     }
     func stop(_ reason: String = "Stopped. All pending cues cancelled.") {
+        let wasFollowing = mode == .follow
         recordingPreparationID = nil
         recordingPreparationTask?.cancel(); recordingPreparationTask = nil
         if preparingRecording { preparingRecording = false; busy = false }
@@ -359,7 +381,7 @@ struct LogEntry: Identifiable {
         recordingOverlap = nil
         recordingTake = nil
         engine.stop(reason); mode = .idle; status = reason
-        log(reason)
+        log(wasFollowing ? "Follow stopped at \(clockText): \(reason)" : reason)
     }
     /// The shared Record control toggles a take without stopping the timecode
     /// source. Refresh selection before arming the already-selected mode.
@@ -576,8 +598,8 @@ struct LogEntry: Identifiable {
             }
             let drops = pc_input_overruns(audio)
             if drops != overruns {
-                overruns = drops; engine.reset("Audio queue overflow. Stop other heavy tasks and re-arm.")
-                rateDetector.reset(); detectedRate = nil
+                overruns = drops
+                recoverInputDelay("Audio queue overflow.")
             }
             var frame = PCFrame()
             while pc_input_read(audio, &frame) != 0 {
@@ -609,8 +631,7 @@ struct LogEntry: Identifiable {
     /// Shared by the audio input and deterministic decoder/integration checks.
     func receiveLTCFrame(_ frame: PCFrame, now: Double) {
         guard now - frame.hostSeconds < 0.15 else {
-            rateDetector.reset(); detectedRate = nil; clearRecordingSignal()
-            engine.reset("Timecode processing fell behind. Re-arm after the Mac recovers."); return
+            recoverInputDelay("Timecode processing fell behind."); return
         }
         if let previous = lastLTCReceived, frame.hostSeconds - previous > engine.lossTimeout {
             rateDetector.reset(preservingRate: true); detectedRate = nil
@@ -646,6 +667,18 @@ struct LogEntry: Identifiable {
                 engine.stop("LTC locked at \(detected.title). Ready to record or follow.")
             }
         }
+    }
+    /// Old audio is discarded. Follow retains operator intent and chases once
+    /// fresh LTC is verified; it never sends cues from the discarded backlog.
+    func recoverInputDelay(_ reason: String) {
+        let following = engine.mode == .follow
+        let hadSignal = engine.currentFrame != nil
+        rateDetector.reset(preservingRate: following); detectedRate = nil; rateSamples = 0
+        lastLTCReceived = nil; clearRecordingSignal(); cancelPendingOutput()
+        if following {
+            engine.suspend("\(reason) Follow remains armed; waiting for fresh LTC.")
+            if hadSignal { log("\(reason) Discarded delayed LTC; Follow remains armed and will chase the current cue.") }
+        } else { engine.reset("\(reason) Re-arm after the Mac recovers.") }
     }
     private func accept(frame: Int, at now: Double) {
         let wasLocked = engine.locked
@@ -954,15 +987,19 @@ struct LogEntry: Identifiable {
             return
         }
         guard connected, let client else { stop("ProPresenter is not connected."); return }
-        guard pending.count < 32 else { stop("Too many pending slide commands. Check cue spacing and the ProPresenter connection."); return }
-        pending.append((cue, timestamp))
+        let following = engine.mode == .follow
+        if following { pending = [(cue, timestamp)] }
+        else {
+            guard pending.count < 32 else { stop("Too many pending slide commands. Check cue spacing and the ProPresenter connection."); return }
+            pending.append((cue, timestamp))
+        }
         guard outputTask == nil else { return }
         let token = transportID
         outputTask = Task { [weak self] in
             guard let self else { return }
             while !self.pending.isEmpty, !Task.isCancelled, token == self.transportID {
                 let (next, capturedAt) = self.pending.removeFirst()
-                guard pc_host_seconds() - capturedAt < 0.15 else {
+                guard following || pc_host_seconds() - capturedAt < 0.15 else {
                     self.stop("A slide command fell behind by more than 150 ms. Re-arm after checking ProPresenter."); return
                 }
                 do {
@@ -970,8 +1007,18 @@ struct LogEntry: Identifiable {
                        self.lastPosition?.presentation_id.uuid != next.target.presentationID || self.lastPosition?.index != next.target.slideIndex {
                         self.recordingEchoes.sent(next.target, at: pc_host_seconds())
                     }
-                    try await client.trigger(next.target, preparationLimit: max(0, 0.15 - (pc_host_seconds() - capturedAt)))
+                    let permission: (@Sendable () async -> Bool)?
+                    if following { permission = { [weak self] in await self?.canSendFollowCue(next, token: token) ?? false } }
+                    else { permission = nil }
+                    let sent = try await client.trigger(next.target,
+                        preparationLimit: following ? .infinity : max(0, 0.15 - (pc_host_seconds() - capturedAt)),
+                        timeout: following ? 2 : 0.4, shouldSend: permission)
                     guard !Task.isCancelled, token == self.transportID else { return }
+                    guard sent else {
+                        self.log("Skipped superseded cue · \(next.label). Follow continues at the current timecode.")
+                        if self.pending.isEmpty { self.engine.requestChase() }
+                        continue
+                    }
                     self.lastFired = next.id
                     self.log("SENT · \(next.label) → slide \(next.target.slideIndex + 1)")
                 } catch {
@@ -982,6 +1029,12 @@ struct LogEntry: Identifiable {
             }
             if token == self.transportID { self.outputTask = nil }
         }
+    }
+    private func canSendFollowCue(_ cue: Cue, token: UUID) -> Bool {
+        checkTimecodeFreshness()
+        guard token == transportID, !manualTakeoverActive, engine.mode == .follow,
+              engine.locked, let frame = engine.currentFrame else { return false }
+        return show.cueAtOrBefore(frame: frame)?.id == cue.id
     }
 
     func changed() {

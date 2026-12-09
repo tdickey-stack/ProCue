@@ -152,7 +152,11 @@ public final class ProPresenterClient: NSObject, URLSessionTaskDelegate, @unchec
         let resolved = try value.selecting(arrangementID: target.arrangementID ?? value.current_arrangement, playlist: target.playlist)
         _ = try resolved.target(at: target.slideIndex)
     }
-    public func trigger(_ target: SlideTarget, preparationLimit: TimeInterval = 0.15) async throws {
+    /// `shouldSend` runs after resolving the arrangement, immediately before output.
+    /// Follow uses it to discard a cue superseded while the API was responding.
+    @discardableResult public func trigger(_ target: SlideTarget, preparationLimit: TimeInterval = 0.15,
+                                          timeout: TimeInterval = 0.4,
+                                          shouldSend: (@Sendable () async -> Bool)? = nil) async throws -> Bool {
         let preparationStarted = ProcessInfo.processInfo.systemUptime
         guard UUID(uuidString: target.presentationID) != nil, (0..<100_000).contains(target.slideIndex) else { throw ProCueError.api("Invalid slide target.") }
         let path: String
@@ -167,7 +171,10 @@ public final class ProPresenterClient: NSObject, URLSessionTaskDelegate, @unchec
         guard ProcessInfo.processInfo.systemUptime - preparationStarted < preparationLimit else {
             throw ProCueError.api("Resolving the cue target took too long. No slide was triggered; check ProPresenter and re-arm.")
         }
-        _ = try await request(path, timeout: 0.4)
+        if let shouldSend, !(await shouldSend()) { return false }
+        try Task.checkCancellation()
+        _ = try await request(path, timeout: timeout)
+        return true
     }
     public func observeSlides(_ receive: @escaping @Sendable (SlideStatus) async -> Void) async throws {
         var request = URLRequest(url: try url(for: "/v1/presentation/slide_index?chunked=true"))
