@@ -44,7 +44,7 @@ struct LiveTransportNotice: View {
                 Text("\(overlap.song): \(overlap.cueCount) cues, \(Timecode(frameNumber: overlap.firstFrame, rate: model.show.rate).description)–\(Timecode(frameNumber: overlap.lastFrame, rate: model.show.rate).description)")
                     .font(.system(size: 11)).lineLimit(compact ? 2 : 3)
                 Text("Use Punch In to replace a section, or New Take for the whole selected song. Adding alongside keeps both sets active.").font(.system(size: 10)).foregroundStyle(.secondary)
-                Button("Punch In / New Take…") { model.restartRecordingOptions() }.controlSize(.small)
+                Button("Punch In Selected Song") { model.restartAsPunchIn() }.controlSize(.small)
                 HStack {
                     Button("Stop Recording") { model.stop() }
                     Button("Add Alongside") { model.allowRecordingOverlap() }

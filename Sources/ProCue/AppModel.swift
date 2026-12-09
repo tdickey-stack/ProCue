@@ -57,7 +57,8 @@ struct LogEntry: Identifiable {
         didSet { windowPreferences.compactCueListVisible = compactCueListVisible }
     }
     @Published private(set) var recordingReceipt: RecordingReceipt?
-    @Published var pendingRecordingRequest: RecordingTakeRequest?
+    @Published private(set) var selectedRecordingMode: RecordingTakeKind = .punchIn
+    @Published private(set) var preparingRecording = false
     @Published var showingSetup = false
     private var presentedStartupSetup = false
     @Published var showingManualCue = false
@@ -112,6 +113,8 @@ struct LogEntry: Identifiable {
     private var recordingEchoes = RecordingEchoFilter()
     private var recordingRanges = RecordingRangeGuard()
     private var recordingTake: RecordingTakeSession?
+    private var recordingPreparationTask: Task<Void, Never>?
+    private var recordingPreparationID: UUID?
     private let audio = pc_input_create()!
     private var timer: Timer?
     private var client: ProPresenterClient?
@@ -158,6 +161,8 @@ struct LogEntry: Identifiable {
             do { show = try CueShow.load(from: recoveryURL); dirty = true; status = "Recovered the last working show. Save a named copy before rehearsal." }
             catch { errorMessage = "Recovery file could not be loaded: \(error.localizedDescription)" }
         }
+        selectedRecordingMode = preferences.string(forKey: "recordingMode").flatMap(RecordingTakeKind.init(rawValue:))
+            ?? (show.cues.isEmpty ? .newTake : .punchIn)
         refreshDevices()
         timer = Timer(timeInterval: 0.008, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -184,7 +189,7 @@ struct LogEntry: Identifiable {
     var nextCue: Cue? { show.cueAfter(frame: currentFrame ?? playbackFrame ?? -1) }
     var activeCue: Cue? { mode == .follow ? sortedCues.first(where: { $0.id == lastFired }) : nil }
     var nextCueCountdown: String { guard locked, let currentFrame else { return "—" }; return show.nextCueCountdown(at: currentFrame) ?? "Done" }
-    var canEditShow: Bool { !showLocked && !isArmed && !operationBlocked && pendingRecordingRequest == nil }
+    var canEditShow: Bool { !showLocked && !isArmed && !operationBlocked }
     var followsCueList: Bool { autoFollowCueList && mode == .follow }
     func resetCueIndicators() { lastFired = nil; playbackFrame = nil }
     func sectionIsCollapsed(_ section: CueSection) -> Bool {
@@ -199,16 +204,30 @@ struct LogEntry: Identifiable {
     var waitingForTimecode: Bool { isArmed && !locked }
     var recordingTakeKind: RecordingTakeKind { recordingTake?.kind ?? .addCues }
     var recordButtonTitle: String {
-        if recordingOverlap != nil { return "Record Paused" }
-        if mode != .record { return "Arm Record" }
-        if recordingTakeKind == .punchIn { return locked ? "Punching In" : "Punch Armed" }
-        return locked ? "Recording" : "Record Armed"
+        if preparingRecording { return "Cancel Record" }
+        if mode == .record { return recordingTakeKind == .punchIn ? "Punch Out" : "Stop Recording" }
+        return selectedRecordingMode.rawValue
+    }
+    var compactRecordButtonTitle: String {
+        if preparingRecording { return "Cancel" }
+        if mode == .record { return recordingTakeKind == .punchIn ? "Punch Out" : "End Take" }
+        return selectedRecordingMode.rawValue
+    }
+    var canToggleRecording: Bool {
+        if preparingRecording || mode == .record { return !updateInProgress }
+        return mode == .idle && canRecord
+    }
+    var canSelectRecordingMode: Bool { canEditShow && !manualTakeoverActive }
+    func setRecordingMode(_ kind: RecordingTakeKind) {
+        guard canSelectRecordingMode else { return }
+        selectedRecordingMode = kind
+        windowPreferences.defaults.set(kind.rawValue, forKey: "recordingMode")
     }
     var followButtonTitle: String { mode == .follow ? (locked ? "Following" : "Follow Armed") : "Arm Follow" }
     var transportLabel: String { if manualTakeoverActive { return "MANUAL CONTROL" }; if recordingOverlap != nil { return "RECORD PAUSED" }; return isArmed ? (waitingForTimecode ? "ARMED · WAITING" : mode == .record ? (recordingTakeKind == .punchIn ? "PUNCH IN" : recordingTakeKind == .newTake ? "NEW TAKE" : "RECORDING") : "FOLLOWING") : "IDLE" }
     private var sourceReadyToArm: Bool { usesInternalClock || inputRunning }
     var canRecord: Bool {
-        sourceReadyToArm && !manualTakeoverActive && !showLocked && !operationBlocked && pendingRecordingRequest == nil && !persistenceError && (simulation || connected) &&
+        sourceReadyToArm && !manualTakeoverActive && !showLocked && !operationBlocked && !persistenceError && (simulation || connected) &&
         (!recordStartingSlide || simulation || (selectionReady && presentation != nil)) &&
         (simulation || (recordSource.includesProPresenter ? streamReady : selectionReady && presentation != nil))
     }
@@ -221,7 +240,7 @@ struct LogEntry: Identifiable {
     var currentSlide: PresentationSlide? { presentation?.slides.first { $0.index == currentSlideIndex } }
     func nextSlideAction() { if canNavigateSlides, let slide = nextSlide { triggerSlide(slide) } }
     func previousSlideAction() { if canNavigateSlides, let slide = previousSlide { triggerSlide(slide) } }
-    var canFollow: Bool { sourceReadyToArm && !manualTakeoverActive && !operationBlocked && pendingRecordingRequest == nil && show.cues.contains(where: \.enabled) && (dryRun || simulation || connected) }
+    var canFollow: Bool { sourceReadyToArm && !manualTakeoverActive && !operationBlocked && show.cues.contains(where: \.enabled) && (dryRun || simulation || connected) }
     var usesInternalClock: Bool { simulation || timecodeSource == .internalClock }
     var clockRunning: Bool { simulation ? simulatedRunning : internalClockRunning }
     var timecodeHeading: String { simulation ? "REHEARSAL CLOCK" : usesInternalClock ? "INTERNAL CLOCK" : "INCOMING LTC" }
@@ -332,61 +351,69 @@ struct LogEntry: Identifiable {
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
     }
     func stop(_ reason: String = "Stopped. All pending cues cancelled.") {
+        recordingPreparationID = nil
+        recordingPreparationTask?.cancel(); recordingPreparationTask = nil
+        if preparingRecording { preparingRecording = false; busy = false }
         cancelPendingOutput()
         clearRecordingSignal(); recordedStartingSongs.removeAll()
         recordingOverlap = nil
-        recordingTake = nil; pendingRecordingRequest = nil
+        recordingTake = nil
         engine.stop(reason); mode = .idle; status = reason
         log(reason)
     }
-    /// All operator Record buttons use this path; refresh selection before asking
-    /// which exact song's existing cues may be replaced.
+    /// The shared Record control toggles a take without stopping the timecode
+    /// source. Refresh selection before arming the already-selected mode.
     func requestRecording() {
-        if isArmed { stop(); return }
-        guard canRecord else { return }
+        if preparingRecording { stop("Recording preparation cancelled. Timecode continues."); return }
+        if mode == .record {
+            stop(recordingTakeKind == .punchIn ? "Punched out. Timecode continues; Undo restores this punch." : "Recording stopped. Timecode continues.")
+            return
+        }
+        guard mode == .idle, canRecord else { return }
         recordingTake = nil
+        let kind = selectedRecordingMode
         if let client, !simulation {
-            busy = true
+            busy = true; preparingRecording = true
+            let preparationID = UUID(); recordingPreparationID = preparationID
             let token = transportID, session = sessionID, snapshot = show
-            Task {
-                defer { busy = false }
+            recordingPreparationTask = Task {
+                defer {
+                    if recordingPreparationID == preparationID {
+                        busy = false; preparingRecording = false
+                        recordingPreparationID = nil; recordingPreparationTask = nil
+                    }
+                }
                 do {
                     let selected = try await client.focusedPresentation()
-                    guard token == transportID, session == sessionID, snapshot == show else { return }
-                    busy = false
+                    guard !Task.isCancelled, recordingPreparationID == preparationID,
+                          token == transportID, session == sessionID, snapshot == show else { return }
+                    busy = false; preparingRecording = false
+                    recordingPreparationID = nil; recordingPreparationTask = nil
                     guard canRecord else { return }
                     if presentation?.hasSameSelection(as: selected) != true { currentSlideIndex = nil }
                     presentation = selected; selectionReady = true
-                    prepareRecording(selected)
+                    prepareRecording(selected, kind: kind)
                 } catch {
-                    guard token == transportID, session == sessionID else { return }
+                    guard !Task.isCancelled, recordingPreparationID == preparationID,
+                          token == transportID, session == sessionID else { return }
                     fail(error)
                 }
             }
-        } else if let presentation { prepareRecording(presentation) }
+        } else if let presentation { prepareRecording(presentation, kind: kind) }
         else { arm(.record) }
     }
-    private func prepareRecording(_ presentation: Presentation) {
-        let request = RecordingTakeRequest(presentation: presentation, show: show)
-        if request.cues.isEmpty { arm(.record) }
-        else { pendingRecordingRequest = request }
-    }
-    func confirmRecording(_ request: RecordingTakeRequest, kind: RecordingTakeKind) {
-        guard pendingRecordingRequest?.id == request.id else { return }
-        pendingRecordingRequest = nil
-        guard canRecord else { return }
-        guard request.show == show, presentation?.hasSameSelection(as: request.presentation) == true else {
-            errorMessage = "The show or selected arrangement changed. Press Record again to review the current song."; return
-        }
+    private func prepareRecording(_ presentation: Presentation, kind: RecordingTakeKind) {
+        let request = RecordingTakeSnapshot(presentation: presentation, show: show)
         do {
             recordingTake = kind == .addCues ? nil : try RecordingTakeSession(request: request, kind: kind)
             arm(.record)
             if mode != .record { recordingTake = nil }
         } catch { recordingTake = nil; fail(error) }
     }
-    func restartRecordingOptions() {
+    func restartAsPunchIn() {
         guard mode == .record, recordingOverlap != nil else { return }
-        stop("Stopped to choose Punch In or New Take. Reposition the song before recording.")
+        stop("Starting a punch for the selected song at the current timecode.")
+        setRecordingMode(.punchIn)
         requestRecording()
     }
     func arm(_ requested: ChaseEngine.Mode) {
@@ -443,7 +470,7 @@ struct LogEntry: Identifiable {
         guard !updateInProgress else { return }
         if enabled && mode == .record { stop("Recording stopped. Show locked.") }
         showLocked = enabled
-        if enabled { showingManualCue = false; editingCue = nil; shiftingSong = nil; pendingSongDeletion = nil; pendingRecordingRequest = nil }
+        if enabled { showingManualCue = false; editingCue = nil; shiftingSong = nil; pendingSongDeletion = nil }
         log(enabled ? "Show locked. Cue editing and recording are disabled." : "Show unlocked.")
     }
     func renameShow(_ name: String) {
@@ -488,7 +515,7 @@ struct LogEntry: Identifiable {
         if let conflict = recordingRanges.conflict(at: frame, lookahead: Int((3 * show.rate.fps).rounded())) {
             recordingOverlap = conflict
             if recordingTakeKind == .punchIn { recordingTake?.pauseForOverlap(); bufferedRecording.removeAll() }
-            log("Recording paused before existing range: \(conflict.song). Choose Punch In / New Take, add alongside, or stop.")
+            log("Recording paused before existing range: \(conflict.song). Choose Punch In Selected Song, Add Alongside, or Stop.")
         }
     }
     func allowRecordingOverlap() {

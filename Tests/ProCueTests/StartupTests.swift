@@ -55,6 +55,8 @@ struct WindowPreferenceTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
         let first = AppModel(recoveryDirectory: directory, preferences: defaults)
+        #expect(first.selectedRecordingMode == .newTake) // A new empty show keeps automatic opening-cue recording.
+        first.setRecordingMode(.punchIn)
         first.layout = .compact; first.settingsVisible = false
         first.compactCueListVisible = true
         first.shutdown()
@@ -62,6 +64,7 @@ struct WindowPreferenceTests {
         defer { reopened.shutdown() }
         #expect(reopened.layout == .compact && !reopened.settingsVisible)
         #expect(reopened.compactCueListVisible)
+        #expect(reopened.selectedRecordingMode == .punchIn)
         #expect(!reopened.isArmed && !reopened.inputRunning && !reopened.connected && reopened.dryRun)
         #expect(reopened.setupStepsReady == 0)
         reopened.presentStartupSetup()

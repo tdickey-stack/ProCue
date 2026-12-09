@@ -8,7 +8,7 @@ struct PunchWindowTests {
         let presentation = try JSONDecoder().decode(Presentation.self, from: Data(#"{"id":{"uuid":"773A1322-AF64-4A04-B471-71DA0D553489","name":"Song"},"groups":[{"name":"Intro","slides":[{"text":"Start","label":"","enabled":true}]}]}"#.utf8))
         let target = try presentation.target(at: 0)
         let cues = [50, 100, 110, 150, 180, 200, 230, 300].map { Cue(label: "\($0)", frame: $0, target: target) }
-        let request = RecordingTakeRequest(presentation: presentation, show: CueShow(cues: cues))
+        let request = RecordingTakeSnapshot(presentation: presentation, show: CueShow(cues: cues))
         var punch = try RecordingTakeSession(request: request, kind: .punchIn)
         let first = UUID()
         try punch.advance(frame: 120, firstVerifiedFrame: 100, segmentID: first)
@@ -32,10 +32,46 @@ struct PunchWindowTests {
 }
 
 extension RecordingWorkflowTests {
+    @Test func directPunchToggleKeepsClockRunningAcrossSeparateUndoablePunches() async throws {
+        let port = try #require(ProcessInfo.processInfo.environment["PROCUE_TEST_RECORDING_PORT"].flatMap(Int.init))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let preferences = try #require(UserDefaults(suiteName: directory.lastPathComponent))
+        defer { preferences.removePersistentDomain(forName: directory.lastPathComponent) }
+        let model = AppModel(recoveryDirectory: directory, preferences: preferences); let fixture = ProPresenterClient(port: port)
+        defer { model.shutdown(); fixture.close(); try? FileManager.default.removeItem(at: directory) }
+        _ = try await fixture.request("/fixture/reset")
+        model.port = String(port); model.connect()
+        try await waitFor { model.selectionReady && model.streamReady }
+        let presentation = try #require(model.presentation), target = try presentation.target(at: 0)
+        let original = CueShow(cues: [0, 14, 30, 65, 90].map { Cue(label: "Old \($0)", frame: $0, target: target) })
+        model.show = original; model.changeTimecodeSource(.internalClock); model.setRecordingMode(.punchIn)
+        model.toggleClock(); try await waitFor { model.locked }
+        model.requestRecording(); try await waitFor { model.mode == .record }
+        #expect(model.recordButtonTitle == "Punch Out" && model.canToggleRecording && !model.canSelectRecordingMode)
+        model.setRecordingMode(.newTake); #expect(model.selectedRecordingMode == .punchIn)
+        try await fixture.trigger(presentation.target(at: 1)); try await waitFor { model.recordingReceipt?.count == 1 }
+        try await waitFor { (model.currentFrame ?? 0) >= 20 }
+        model.requestRecording()
+        #expect(model.mode == .idle && model.clockRunning && model.recordButtonTitle == "Punch In")
+        let firstPunch = model.show
+        try await waitFor { (model.currentFrame ?? 0) >= 45 }
+        model.requestRecording(); try await waitFor { model.mode == .record }
+        try await fixture.trigger(presentation.target(at: 2)); try await waitFor { model.recordingReceipt?.count == 1 }
+        try await waitFor { (model.currentFrame ?? 0) >= 70 }
+        model.requestRecording()
+        #expect(model.mode == .idle && model.clockRunning && model.locked)
+        #expect(model.show.cues.filter { $0.label.hasPrefix("Old") }.map(\.frame) == [0, 30, 90])
+        #expect(model.editHistory.undoEntries.count == 2)
+        model.undoShowEdit(); #expect(model.show == firstPunch)
+        model.undoShowEdit(); #expect(model.show == original)
+    }
+
     @Test func punchReplacesOnlyRecordedSectionAndUndoesAsOneEdit() async throws {
         let port = try #require(ProcessInfo.processInfo.environment["PROCUE_TEST_RECORDING_PORT"].flatMap(Int.init))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = AppModel(recoveryDirectory: directory); let fixture = ProPresenterClient(port: port)
+        let preferences = try #require(UserDefaults(suiteName: directory.lastPathComponent))
+        defer { preferences.removePersistentDomain(forName: directory.lastPathComponent) }
+        let model = AppModel(recoveryDirectory: directory, preferences: preferences); let fixture = ProPresenterClient(port: port)
         defer { model.shutdown(); fixture.close(); try? FileManager.default.removeItem(at: directory) }
         _ = try await fixture.request("/fixture/reset")
         model.port = String(port); model.connect()
@@ -45,9 +81,8 @@ extension RecordingWorkflowTests {
         let original = CueShow(cues: [90, 105, 114, 125, 180].map { Cue(label: "Old \($0)", frame: $0, target: target) })
         model.show = original; model.changeTimecodeSource(.internalClock)
         model.internalStartText = "00:00:03:10"; model.locateInternalClock()
-        model.requestRecording(); try await waitFor { model.pendingRecordingRequest != nil }
-        #expect(!model.isArmed && !model.canEditShow && !model.canFollow)
-        model.confirmRecording(try #require(model.pendingRecordingRequest), kind: .punchIn)
+        model.setRecordingMode(.punchIn); model.requestRecording()
+        try await waitFor { model.mode == .record }
         #expect(model.show == original && model.waitingForTimecode)
         model.toggleClock(); try await waitFor { model.locked }
         #expect(model.show == original && model.recordingReceipt == nil) // No automatic slide 1 in the middle of a song.
@@ -66,7 +101,9 @@ extension RecordingWorkflowTests {
     @Test func newTakeWaitsForFirstCaptureAndPreservesOtherSongs() async throws {
         let port = try #require(ProcessInfo.processInfo.environment["PROCUE_TEST_RECORDING_PORT"].flatMap(Int.init))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = AppModel(recoveryDirectory: directory); let fixture = ProPresenterClient(port: port)
+        let preferences = try #require(UserDefaults(suiteName: directory.lastPathComponent))
+        defer { preferences.removePersistentDomain(forName: directory.lastPathComponent) }
+        let model = AppModel(recoveryDirectory: directory, preferences: preferences); let fixture = ProPresenterClient(port: port)
         defer { model.shutdown(); fixture.close(); try? FileManager.default.removeItem(at: directory) }
         _ = try await fixture.request("/fixture/reset")
         model.port = String(port); model.connect()
@@ -76,11 +113,11 @@ extension RecordingWorkflowTests {
         let other = Cue(label: "Other song", frame: 1800, target: SlideTarget(presentationID: "11111111-1111-4111-8111-111111111111", presentationName: "Other", slideIndex: 0))
         let original = CueShow(cues: [Cue(label: "Old first", frame: 0, target: target), Cue(label: "Old last", frame: 900, target: target), other])
         model.show = original; model.changeTimecodeSource(.internalClock)
-        model.requestRecording(); try await waitFor { model.pendingRecordingRequest != nil }
-        model.confirmRecording(try #require(model.pendingRecordingRequest), kind: .newTake)
+        model.setRecordingMode(.newTake); model.requestRecording()
+        try await waitFor { model.mode == .record }
         model.stop(); #expect(model.show == original && model.editHistory.undoEntries.isEmpty)
-        model.requestRecording(); try await waitFor { model.pendingRecordingRequest != nil }
-        model.confirmRecording(try #require(model.pendingRecordingRequest), kind: .newTake)
+        model.setRecordingMode(.newTake); model.requestRecording()
+        try await waitFor { model.mode == .record }
         model.toggleClock(); try await waitFor { model.recordingReceipt?.count == 1 }
         model.toggleClock(); model.stop()
         #expect(model.show.cues.count == 2 && model.show.cues.contains(other))
@@ -93,7 +130,9 @@ extension RecordingWorkflowTests {
     @Test func punchWithNoClicksPreservesCuesAndOtherSongsStillBlockOverlaps() async throws {
         let port = try #require(ProcessInfo.processInfo.environment["PROCUE_TEST_RECORDING_PORT"].flatMap(Int.init))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = AppModel(recoveryDirectory: directory); let fixture = ProPresenterClient(port: port)
+        let preferences = try #require(UserDefaults(suiteName: directory.lastPathComponent))
+        defer { preferences.removePersistentDomain(forName: directory.lastPathComponent) }
+        let model = AppModel(recoveryDirectory: directory, preferences: preferences); let fixture = ProPresenterClient(port: port)
         defer { model.shutdown(); fixture.close(); try? FileManager.default.removeItem(at: directory) }
         _ = try await fixture.request("/fixture/reset")
         model.port = String(port); model.connect()
@@ -102,22 +141,24 @@ extension RecordingWorkflowTests {
         let other = Cue(label: "Other song", frame: 300, target: SlideTarget(presentationID: "11111111-1111-4111-8111-111111111111", presentationName: "Other", slideIndex: 0))
         let original = CueShow(cues: [Cue(label: "Existing", frame: 0, target: target), other])
         model.show = original; model.changeTimecodeSource(.internalClock)
-        model.requestRecording(); try await waitFor { model.pendingRecordingRequest != nil }
-        model.confirmRecording(try #require(model.pendingRecordingRequest), kind: .punchIn)
+        model.setRecordingMode(.punchIn); model.requestRecording()
+        try await waitFor { model.mode == .record }
         model.toggleClock(); try await waitFor { (model.currentFrame ?? 0) >= 5 }
         model.toggleClock(); model.stop()
         #expect(model.show == original && model.editHistory.undoEntries.isEmpty)
         model.internalStartText = "00:00:10:00"; model.locateInternalClock()
-        model.requestRecording(); try await waitFor { model.pendingRecordingRequest != nil }
-        model.confirmRecording(try #require(model.pendingRecordingRequest), kind: .punchIn)
+        model.setRecordingMode(.punchIn); model.requestRecording()
+        try await waitFor { model.mode == .record }
         model.toggleClock(); try await waitFor { model.recordingOverlap != nil }
         #expect(model.recordingOverlap?.song == "Other" && model.show == original)
     }
 
-    @Test func recordOptionsRefreshSelectedSongAndRejectStaleApproval() async throws {
+    @Test func directRecordingRefreshesSelectionAndCancelsPendingPreparation() async throws {
         let port = try #require(ProcessInfo.processInfo.environment["PROCUE_TEST_RECORDING_PORT"].flatMap(Int.init))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = AppModel(recoveryDirectory: directory); let fixture = ProPresenterClient(port: port)
+        let preferences = try #require(UserDefaults(suiteName: directory.lastPathComponent))
+        defer { preferences.removePersistentDomain(forName: directory.lastPathComponent) }
+        let model = AppModel(recoveryDirectory: directory, preferences: preferences); let fixture = ProPresenterClient(port: port)
         defer { model.shutdown(); fixture.close(); try? FileManager.default.removeItem(at: directory) }
         _ = try await fixture.request("/fixture/reset")
         model.port = String(port); model.connect()
@@ -127,11 +168,20 @@ extension RecordingWorkflowTests {
         let selected = try await fixture.focusedPresentation()
         let original = CueShow(cues: [Cue(label: "Old", frame: 0, target: try selected.target(at: 1))])
         model.show = original; model.presentation = cached; model.changeTimecodeSource(.internalClock)
-        model.requestRecording(); try await waitFor { model.pendingRecordingRequest != nil }
-        let request = try #require(model.pendingRecordingRequest)
-        #expect(request.presentation.id.uuid == selected.id.uuid && request.cues == original.cues)
-        model.show.name = "Changed while reviewing"
-        model.confirmRecording(request, kind: .newTake)
-        #expect(!model.isArmed && model.show.cues == original.cues && model.errorMessage != nil)
+        model.setRecordingMode(.punchIn)
+        model.requestRecording()
+        #expect(model.preparingRecording && model.canToggleRecording)
+        model.requestRecording() // A second press cancels preparation instead of arming later.
+        try await Task.sleep(nanoseconds: 150_000_000)
+        #expect(!model.isArmed && !model.busy && !model.preparingRecording && model.show == original)
+        model.requestRecording()
+        model.show.name = "Changed while preparing"
+        try await waitFor { !model.busy }
+        #expect(!model.isArmed && model.show.cues == original.cues)
+        model.show = original
+        model.requestRecording(); try await waitFor { model.mode == .record }
+        #expect(model.presentation?.id.uuid == selected.id.uuid && model.show == original)
+        #expect(!model.preparingRecording && !model.busy && model.recordingTakeKind == .punchIn)
+        model.requestRecording(); #expect(!model.isArmed && model.show == original)
     }
 }

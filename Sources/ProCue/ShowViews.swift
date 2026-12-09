@@ -143,17 +143,18 @@ struct ShowView: View {
                 if model.manualTakeoverActive {
                     Button("Enable ProCue") { model.enableAutomation() }
                         .disabled(model.operationBlocked).help("Resume Follow automatically at the current timecode")
-                } else if model.recordingOverlap != nil {
-                    Button("Review Overlap") { showingRecordingReview = true }.tint(.orange)
-                        .popover(isPresented: $showingRecordingReview) { LiveTransportNotice(model: model, compact: true).padding(8).frame(width: 300) }
-                        .onChange(of: model.recordingOverlap == nil) { resolved in if resolved { showingRecordingReview = false } }
                 } else {
-                    Button { model.requestRecording() } label: { Label("Record", systemImage: "record.circle") }
-                        .tint(.red).disabled(!model.canRecord || model.isArmed)
-                        .accessibilityLabel(model.recordButtonTitle).help(model.recordButtonTitle)
-                    Button { model.arm(.follow) } label: { Image(systemName: "play.fill") }
-                        .disabled(!model.canFollow || model.isArmed)
-                        .accessibilityLabel(model.followButtonTitle).help(model.followButtonTitle)
+                    RecordingControl(model: model, compact: true)
+                    if model.recordingOverlap != nil {
+                        Button { showingRecordingReview = true } label: { Image(systemName: "exclamationmark.triangle.fill") }.tint(.orange)
+                            .accessibilityLabel("Review Overlap").help("Review Overlap")
+                            .popover(isPresented: $showingRecordingReview) { LiveTransportNotice(model: model, compact: true).padding(8).frame(width: 300) }
+                            .onChange(of: model.recordingOverlap == nil) { resolved in if resolved { showingRecordingReview = false } }
+                    } else {
+                        Button { model.arm(.follow) } label: { Image(systemName: "play.fill") }
+                            .disabled(!model.canFollow || model.isArmed)
+                            .accessibilityLabel(model.followButtonTitle).help(model.followButtonTitle)
+                    }
                 }
                 if model.usesInternalClock {
                     Button { model.toggleClock() } label: { Image(systemName: model.clockRunning ? "pause.circle" : "clock.badge.checkmark") }
@@ -175,8 +176,7 @@ struct ShowView: View {
             statusStrip
             clock
             HStack(spacing: 10) {
-                Button { model.requestRecording() } label: { Label(model.recordButtonTitle, systemImage: "record.circle") }
-                    .disabled(!model.canRecord || model.isArmed).tint(.red)
+                RecordingControl(model: model)
                 Button { model.arm(.follow) } label: { Label(model.followButtonTitle, systemImage: "play.fill") }
                     .disabled(!model.canFollow || model.isArmed)
                 Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }.keyboardShortcut(.escape, modifiers: [])
