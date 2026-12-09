@@ -71,6 +71,7 @@ struct ChaseEngineTests {
         var show = CueShow(cues: [Cue(label: "A", frame: 107, target: target), Cue(label: "B", frame: 107, target: target), Cue(label: "Disabled", frame: 107, target: target, enabled: false)])
         show.playbackOffsetFrames = -2
         lock(&engine, show: show); _ = engine.arm(.follow)
+        _ = engine.receive(frame: 103, now: 0.1, show: show)
         expectEqual(engine.receive(frame: 105, now: 0.16, show: show).map(\.label), ["A", "B"])
     }
     @Test func testRearmOnlyFiresFutureCues() {

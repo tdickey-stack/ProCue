@@ -4,9 +4,9 @@ Native macOS cue recording and playback against external SMPTE LTC or an interna
 
 ## Run
 
-Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.5.0 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
+Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.6.0 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
 
-Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.5.0-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
+Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.6.0-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
 
 For a first look, choose **Help → Open Rehearsal Demo**, **Start Clock**, then **Follow Timecode**. The demo uses simulated timecode and forcibly disables live commands. It does not test audio decoding or Dante routing.
 
@@ -40,7 +40,7 @@ The internal clock uses monotonic elapsed time, runs at every listed rate, and r
 
 ### External rate detection
 
-Auto measures decoded audio sample positions over two seconds, checks the DF bit, and distinguishes 23.976 from 24 and 29.97 NDF from 30. Silence, reverse LTC, a discontinuity, or an ambiguous/off-speed signal prevents lock; reacquisition never re-arms cues. Detection relies on the audio device’s sample clock; confirm the displayed result against the generator during rehearsal.
+Auto measures decoded audio sample positions over two seconds, checks the DF bit, and distinguishes 23.976 from 24 and 29.97 NDF from 30. Silence, reverse LTC, a discontinuity, or an ambiguous/off-speed signal prevents lock. Record/Follow remain armed through timecode gaps. A previously verified, unchanged rate can be reacquired after about a quarter second of steady input, followed by lock; a changed or uncertain rate requires the full measurement window. Detection relies on the audio device’s sample clock; confirm the displayed result against the generator during rehearsal.
 
 Standard LTC represents rates above 30 using a half-rate word stream: 47.952→23.976, 48→24, 50→25, 59.94→29.97, 60→30. Select **Match Show Rate** for a new high-rate show. Auto cannot infer a picture rate that is absent from the signal. High-rate external input has **two-frame resolution**; an odd-frame cue may dispatch on the next received pair (one show frame late). The internal clock has individual-frame resolution at these rates. See [Tentacle’s standard LTC mapping](https://support.tentaclesync.com/hc/en-us/articles/360002606217-Shooting-and-synchronization-with-47-96-fps-48-fps-50-fps-59-94-fps-and-60-fps).
 
@@ -56,7 +56,7 @@ open build/ProCue.app
 
 Quit ProCue before rebuilding its app bundle. Run `Scripts/package-app.sh` to build both CPU architectures and create the drag-to-Applications DMG, updater ZIP, and SHA-256 checksums. DMG packaging bootstraps a local Python environment using `Scripts/dmg-requirements.txt` on its first run; subsequent packaging works offline.
 
-The test script starts a temporary HTTP fixture bound to localhost, runs Swift Testing, and stops the fixture. It does **not** send commands to real ProPresenter. Tests cover the entire 24-hour frame-count round trip at 30 fps and both drop-frame rates, drop-frame boundaries, chase ordering, arming before input, resuming through gaps, combined recording with echoed events, manual cues, song grouping, and explicit stopping, file validation, generated LTC decoded at 44.1/48/96 kHz, and HTTP/stream parsing against the fixture.
+The test script starts a temporary HTTP fixture bound to localhost, runs Swift Testing, and stops the fixture. It does **not** send commands to real ProPresenter. Tests cover the entire 24-hour frame-count round trip at 30 fps and both drop-frame rates, drop-frame boundaries, chase ordering, arming before input, resuming through gaps, combined recording with echoed events, overlap approval, manual cues, song grouping, countdowns, automatic sections, show lock, manual takeover, explicit stopping, file validation, generated LTC decoded at 44.1/48/96 kHz, and HTTP/stream parsing against the fixture.
 
 The build script produces an ad-hoc signed app with a replaceable `Contents/Frameworks/libLTC.dylib`. It is not Developer ID signed or notarized for public distribution. Use the `.app`, rather than the bare Swift executable, for stable microphone permission identity.
 
@@ -76,16 +76,18 @@ The queue drains every 8 ms on the main run loop; the display refreshes at up to
 ## Defined transport behavior
 
 - External input requires about two seconds to verify its rate, followed by three advancing frames to establish lock. Allow at least three seconds of external pre-roll. Internal timecode needs three advancing frames. Arm before or after lock; recording/following begins only once advancing timecode is verified.
-- Follow executes future enabled cues once, in cue-list order, crossing at most three frame counts per update.
-- Stop/Escape cancels unsent commands. A command already delivered to ProPresenter cannot be recalled.
+- Follow chases the cue in effect at the current position: on arming or reacquisition, it sends only the latest enabled cue at or before the locked timecode. It then executes future crossings normally, in cue-list order, crossing at most three frame counts per update.
+- Stop/Escape cancels unsent commands and disarms. **Take Over** (⌘⇧Esc) also latches automation off, disables Always on Top, and brings the running ProPresenter app forward. Enable ProCue, then explicitly arm again to resume. A command already delivered to ProPresenter cannot be recalled.
 - Loss/frozen timecode for 250 ms, reverse motion, a jump beyond three frames, midnight wrap, or a mismatched rate suspends execution while keeping Record/Follow armed. Fresh, matching forward timecode resumes it after lock. No cues are sent while waiting. Stale processing or input failure still disarms the transport.
-- Arming or reacquiring at/after a cue skips it. Already-fired cues remain marked across timecode gaps and seeks. For a new rehearsal take, press Stop, rewind before the cues, and arm again; song-to-song gaps need no operator action.
+- Reacquisition never sends a backlog of missed cues. A backward seek restores the latest cue at the new position and allows subsequent cues to play again. For example, returning at 01:18:15:05 restores the cue at 01:17:55:00, then plays the next cue at 01:18:16:00. A restored cue can retrigger its media or transitions in ProPresenter; ProCue restores a slide, not elapsed media playback.
 - A failed or late command stops the queue; triggers are never retried automatically.
 - Before live Follow, ProCue fetches referenced presentations and verifies that each enabled cue's slide index exists and is enabled. This does not detect content changes or slide reordering; rehearse after editing presentations.
 - ProPresenter event recording stamps the latest frame from the selected timecode source when a slide-change notification is received. API/event and frame-decoding latency remain; repeated presses of the already-active slide may not be emitted by ProPresenter. Use ProCue buttons to record repeated triggers reliably.
 - Targets use presentation UUID + zero-based slide index. The UI displays one-based slide numbers. Do not reorder/delete slides after recording without updating and rehearsing the cues.
 - ProCue records presentation-layer slide changes. It does not capture announcements, clears, macros, media-only actions, or native ProPresenter timeline data.
-- Cue editing is disabled while armed; changing timecode source disarms cues. Rate changes require an empty show to avoid silent retiming.
+- Cue editing is disabled while armed or when **Show Lock** is enabled. Locking stops recording but permits Follow and manual slide navigation. Changing timecode source disarms cues. Rate changes require an empty show to avoid silent retiming.
+- Recording checks the original cue ranges for this take and pauses up to three seconds before entering an existing range. **Keep Both Takes** permits additional cues in that range without changing the originals; **Stop Recording** leaves them intact. ProPresenter clicks during the warning are not recorded retroactively.
+- **Auto Follow** expands upcoming/active song sections, collapses each after its last enabled cue, and scrolls to the current cue or its collapsed heading. The current slide remains in the clock summary. Turn Auto Follow off to browse sections manually. **Next In** shows actual elapsed time until the next enabled cue, including the playback offset; it shows a dash while timecode is not locked.
 - Recovery saves atomically to `~/Library/Application Support/ProCue/Recovery.procue` after edits. On restart it opens as an unsaved working copy. Named show files change only on Save. No live output or armed state is restored.
 
 ## Validation status

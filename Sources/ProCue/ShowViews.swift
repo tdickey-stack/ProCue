@@ -8,15 +8,15 @@ enum DisplayLayout: String, CaseIterable, Identifiable {
     var minimumSize: NSSize {
         switch self {
         case .workspace: NSSize(width: 1140, height: 800)
-        case .compact: NSSize(width: 400, height: 245)
-        case .expanded: NSSize(width: 650, height: 520)
+        case .compact: NSSize(width: 440, height: 330)
+        case .expanded: NSSize(width: 690, height: 650)
         }
     }
     var initialSize: NSSize {
         switch self {
         case .workspace: NSSize(width: 1320, height: 900)
-        case .compact: NSSize(width: 440, height: 265)
-        case .expanded: NSSize(width: 740, height: 640)
+        case .compact: NSSize(width: 480, height: 355)
+        case .expanded: NSSize(width: 780, height: 720)
         }
     }
 }
@@ -113,6 +113,7 @@ struct ShowView: View {
         VStack(spacing: compact ? 8 : 15) {
             HStack(spacing: 8) {
                 ModeButtons(model: model, compact: compact)
+                ShowLockButton(model: model)
                 Spacer()
                 Button { model.layout = compact ? .expanded : .compact } label: {
                     Label(compact ? "Expand" : "Compact", systemImage: compact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
@@ -123,7 +124,7 @@ struct ShowView: View {
             }.buttonStyle(.borderless)
             HStack(spacing: 8) {
                 Circle().fill(stateColor).frame(width: 7, height: 7)
-                Text(model.mode == .idle ? model.timecodeState : model.transportLabel)
+                Text(model.mode == .idle && !model.manualTakeoverActive ? model.timecodeState : model.transportLabel)
                     .font(.system(size: 10, weight: .bold)).tracking(0.6)
                 Spacer()
             }.buttonStyle(.borderless)
@@ -141,13 +142,22 @@ struct ShowView: View {
             }.font(.system(size: 9, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
             if compact {
                 HStack {
-                    nextCueLabel
+                    NextCueDisplay(model: model, compact: true)
                     Spacer(minLength: 8)
                     if model.usesInternalClock {
                         Button(model.clockRunning ? "Pause" : "Start Clock") { model.toggleClock() }.disabled(model.operationBlocked)
                     }
                     Button("Stop", action: { model.stop() }).keyboardShortcut(.escape, modifiers: [])
                         .tint(.red).buttonStyle(.bordered)
+                }
+                HStack {
+                    TakeOverButton(model: model, compact: true)
+                    Spacer()
+                    if model.manualTakeoverActive {
+                        Button("Enable ProCue") { model.enableAutomation() }
+                    } else if model.recordingOverlap != nil {
+                        Button("Review Overlap") { model.layout = .expanded }.tint(.orange)
+                    }
                 }
                 Text(model.status).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
             } else {
@@ -157,12 +167,16 @@ struct ShowView: View {
                     Button { model.arm(.follow) } label: { Label(model.followButtonTitle, systemImage: "play.fill") }
                         .disabled(!model.canFollow || model.isArmed)
                     Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }.keyboardShortcut(.escape, modifiers: [])
+                    TakeOverButton(model: model)
                     if model.usesInternalClock {
                         Button(model.clockRunning ? "Pause Clock" : "Start Clock") { model.toggleClock() }.disabled(model.operationBlocked)
                     }
                     Spacer()
                     Text("\(model.show.cues.count) cues").foregroundStyle(.secondary)
                 }.buttonStyle(.bordered).controlSize(.large)
+                LiveTransportNotice(model: model)
+                if model.recordingOverlap == nil {
+                NextCueDisplay(model: model)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text(model.presentation?.id.name ?? "ProPresenter slides").lineLimit(1)
@@ -171,7 +185,9 @@ struct ShowView: View {
                     }.font(.system(size: 11, weight: .semibold))
                     SlideTransport(model: model)
                 }
+                }
                 Divider()
+                HStack { Text("Cue list").font(.headline); Spacer(); AutoFollowListToggle(model: model) }
                 GroupedCueList(model: model)
                 Text(model.status).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
             }
@@ -179,16 +195,5 @@ struct ShowView: View {
         .padding(compact ? 14 : 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(red: 0.055, green: 0.065, blue: 0.085))
-    }
-    private var nextCueLabel: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if let next = model.nextCue {
-                Text("NEXT  \(Timecode(frameNumber: next.frame + model.show.playbackOffsetFrames, rate: model.show.rate).description)")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(.mint)
-                Text(next.label).font(.system(size: 11)).lineLimit(1)
-            } else {
-                Text(model.show.cues.isEmpty ? "No cues recorded" : "No upcoming cues").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-        }
     }
 }

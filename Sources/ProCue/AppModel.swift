@@ -49,6 +49,11 @@ struct LogEntry: Identifiable {
     @Published var settingsVisible = true
     @Published var showingManualCue = false
     @Published var collapsedCueSections = Set<UUID>()
+    @Published var autoFollowCueList = true
+    @Published private(set) var playbackFrame: Int?
+    @Published private(set) var showLocked = false
+    @Published private(set) var manualTakeoverActive = false
+    @Published private(set) var recordingOverlap: RecordingRange?
     @Published var alwaysOnTop = UserDefaults.standard.bool(forKey: "alwaysOnTop") {
         didSet { UserDefaults.standard.set(alwaysOnTop, forKey: "alwaysOnTop") }
     }
@@ -79,6 +84,7 @@ struct LogEntry: Identifiable {
 
     private var engine = ChaseEngine()
     private var recordingEchoes = RecordingEchoFilter()
+    private var recordingRanges = RecordingRangeGuard()
     private let audio = pc_input_create()!
     private var timer: Timer?
     private var client: ProPresenterClient?
@@ -126,18 +132,31 @@ struct LogEntry: Identifiable {
     var selectedDevice: AudioInputDevice? { devices.first { $0.uid == deviceUID } }
     var isArmed: Bool { mode != .idle }
     var sortedCues: [Cue] { show.sortedCues }
-    var nextCue: Cue? { sortedCues.first { $0.enabled && (mode != .follow || !engine.hasFired($0.id)) && $0.frame + show.playbackOffsetFrames > (currentFrame ?? -1) } }
+    var nextCue: Cue? { show.cueAfter(frame: currentFrame ?? playbackFrame ?? -1) }
+    var activeCue: Cue? { mode == .follow ? sortedCues.first(where: { $0.id == lastFired }) : nil }
+    var nextCueCountdown: String { guard locked, let currentFrame else { return "—" }; return show.nextCueCountdown(at: currentFrame) ?? "Done" }
+    var canEditShow: Bool { !showLocked && !isArmed && !operationBlocked }
+    var followsCueList: Bool { autoFollowCueList && mode == .follow }
+    func sectionIsCollapsed(_ section: CueSection) -> Bool {
+        if followsCueList, let playbackFrame { return !show.expandedSections(at: playbackFrame).contains(section.id) }
+        return collapsedCueSections.contains(section.id)
+    }
+    var playbackScrollTarget: String? {
+        guard followsCueList, let cue = activeCue ?? nextCue,
+              let section = show.cueSections.first(where: { $0.cues.contains(where: { $0.id == cue.id }) }) else { return nil }
+        return sectionIsCollapsed(section) ? section.id.uuidString : cue.id.uuidString + "/cue"
+    }
     var waitingForTimecode: Bool { isArmed && !locked }
-    var recordButtonTitle: String { mode == .record ? (locked ? "Recording" : "Record Armed") : "Arm Record" }
+    var recordButtonTitle: String { if recordingOverlap != nil { return "Record Paused" }; return mode == .record ? (locked ? "Recording" : "Record Armed") : "Arm Record" }
     var followButtonTitle: String { mode == .follow ? (locked ? "Following" : "Follow Armed") : "Arm Follow" }
-    var transportLabel: String { isArmed ? (waitingForTimecode ? "ARMED · WAITING" : mode == .record ? "RECORDING" : "FOLLOWING") : "IDLE" }
+    var transportLabel: String { if manualTakeoverActive { return "MANUAL CONTROL" }; if recordingOverlap != nil { return "RECORD PAUSED" }; return isArmed ? (waitingForTimecode ? "ARMED · WAITING" : mode == .record ? "RECORDING" : "FOLLOWING") : "IDLE" }
     private var sourceReadyToArm: Bool { usesInternalClock || inputRunning }
     var canRecord: Bool {
-        sourceReadyToArm && !operationBlocked && !persistenceError && (simulation || connected) &&
+        sourceReadyToArm && !manualTakeoverActive && !showLocked && !operationBlocked && !persistenceError && (simulation || connected) &&
         (simulation || (recordSource.includesProPresenter ? streamReady : selectionReady && presentation != nil))
     }
     var canNavigateSlides: Bool {
-        (simulation || (connected && selectionReady)) && !operationBlocked && mode != .follow &&
+        (simulation || (connected && selectionReady)) && !manualTakeoverActive && recordingOverlap == nil && !operationBlocked && mode != .follow &&
         (mode != .record || (recordSource.includesProCue && locked))
     }
     var nextSlide: PresentationSlide? { SlideNavigation.next(in: presentation?.slides ?? [], after: currentSlideIndex) }
@@ -145,7 +164,7 @@ struct LogEntry: Identifiable {
     var currentSlide: PresentationSlide? { presentation?.slides.first { $0.index == currentSlideIndex } }
     func nextSlideAction() { if canNavigateSlides, let slide = nextSlide { triggerSlide(slide) } }
     func previousSlideAction() { if canNavigateSlides, let slide = previousSlide { triggerSlide(slide) } }
-    var canFollow: Bool { sourceReadyToArm && !operationBlocked && show.cues.contains(where: \.enabled) && (dryRun || simulation || connected) }
+    var canFollow: Bool { sourceReadyToArm && !manualTakeoverActive && !operationBlocked && show.cues.contains(where: \.enabled) && (dryRun || simulation || connected) }
     var usesInternalClock: Bool { simulation || timecodeSource == .internalClock }
     var clockRunning: Bool { simulation ? simulatedRunning : internalClockRunning }
     var timecodeHeading: String { simulation ? "REHEARSAL CLOCK" : usesInternalClock ? "INTERNAL CLOCK" : "INCOMING LTC" }
@@ -153,7 +172,7 @@ struct LogEntry: Identifiable {
         if usesInternalClock { return clockRunning ? "INTERNAL RUNNING" : "CLOCK PAUSED" }
         return locked ? "LTC LOCKED" : inputRunning ? "WAITING FOR LTC" : "INPUT STOPPED"
     }
-    var canChangeRate: Bool { !inputRunning && !clockRunning && !isArmed && !operationBlocked && show.cues.isEmpty && !simulation }
+    var canChangeRate: Bool { !inputRunning && !clockRunning && canEditShow && show.cues.isEmpty && !simulation }
 
     func changeTimecodeSource(_ source: TimecodeSource) {
         guard !operationBlocked, !simulation, source != timecodeSource else { return }
@@ -255,6 +274,7 @@ struct LogEntry: Identifiable {
     }
     func stop(_ reason: String = "Stopped. All pending cues cancelled.") {
         cancelPendingOutput()
+        recordingOverlap = nil
         engine.stop(reason); mode = .idle; status = reason
         log(reason)
     }
@@ -287,13 +307,62 @@ struct LogEntry: Identifiable {
     }
     private func finishArming(_ requested: ChaseEngine.Mode) {
         checkTimecodeFreshness()
-        guard sourceReadyToArm, !updateInProgress,
-              requested != .record || (!persistenceError && (simulation || connected)),
+        guard sourceReadyToArm, !updateInProgress, !manualTakeoverActive,
+              requested != .record || (!showLocked && !persistenceError && (simulation || connected)),
               requested != .follow || (dryRun || simulation || connected) else { return }
         guard engine.arm(requested) else { return }
-        transportID = UUID(); lastFired = nil; mode = requested
+        cancelPendingOutput(); lastFired = nil; mode = requested; playbackFrame = nil
+        if requested == .record {
+            recordingRanges.begin(show: show)
+            if engine.locked, let frame = engine.currentFrame { reviewRecordingRange(at: frame) }
+        }
         status = transportStatus
         log(status)
+    }
+    func setShowLocked(_ enabled: Bool) {
+        guard !updateInProgress else { return }
+        if enabled && mode == .record { stop("Recording stopped. Show locked.") }
+        showLocked = enabled
+        if enabled { showingManualCue = false }
+        log(enabled ? "Show locked. Cue editing and recording are disabled." : "Show unlocked.")
+    }
+    func renameShow(_ name: String) {
+        guard canEditShow, show.name != name else { return }
+        show.name = name; changed()
+    }
+    func setPlaybackOffset(_ value: Int) {
+        guard canEditShow else { return }
+        var candidate = show; candidate.playbackOffsetFrames = min(300, max(-300, value))
+        do { try candidate.validate(); show = candidate; changed() } catch { fail(error) }
+    }
+    func manualTakeover(bringProPresenterForward: Bool = true) {
+        manualTakeoverActive = true
+        stop("Manual takeover. ProCue automation stopped.")
+        alwaysOnTop = false; showingManualCue = false
+        guard bringProPresenterForward else { return }
+        // Drop the floating level immediately, before activating ProPresenter.
+        for window in NSApp?.windows ?? [] { window.level = .normal }
+        if let proPresenter = NSRunningApplication.runningApplications(withBundleIdentifier: "com.renewedvision.propresenter").first {
+            proPresenter.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        }
+    }
+    func enableAutomation() {
+        guard !updateInProgress else { return }
+        manualTakeoverActive = false
+        stop("ProCue enabled. Arm Record or Follow when ready.")
+    }
+    private func reviewRecordingRange(at frame: Int) {
+        guard engine.mode == .record, recordingOverlap == nil else { return }
+        if let conflict = recordingRanges.conflict(at: frame, lookahead: Int((3 * show.rate.fps).rounded())) {
+            recordingOverlap = conflict
+            log("Recording paused before existing range: \(conflict.song). Choose Keep Both Takes or stop recording.")
+        }
+    }
+    func allowRecordingOverlap() {
+        guard !showLocked, !manualTakeoverActive, engine.mode == .record, let overlap = recordingOverlap else { return }
+        recordingRanges.approve(overlap); recordingOverlap = nil
+        log("Additional take allowed for \(overlap.song). Existing cues preserved.")
+        if let frame = engine.currentFrame { reviewRecordingRange(at: frame) }
     }
     private func cancelPendingOutput() {
         transportID = UUID(); outputTask?.cancel(); outputTask = nil; pending.removeAll()
@@ -309,11 +378,13 @@ struct LogEntry: Identifiable {
         if wasLocked && !engine.locked { cancelPendingOutput() }
     }
     private var transportStatus: String {
+        if manualTakeoverActive { return "Manual takeover active. ProCue sends no cues. Enable ProCue when ready to arm again." }
+        if recordingOverlap != nil { return "Recording paused: review the existing cue range before adding another take." }
         if engine.mode != .idle && !engine.locked {
             return "\(engine.mode == .record ? "Record" : "Follow") armed · \(engine.stopReason ?? "Waiting for timecode.")"
         }
         if engine.mode == .record { return "Recording \(recordSource == .both ? "ProPresenter clicks and ProCue buttons" : recordSource.rawValue.lowercased())." }
-        if engine.mode == .follow { return "Following timecode. Waiting through gaps; cues before each new position are skipped." }
+        if engine.mode == .follow { return "Chasing timecode. On relock, restore the latest cue, then follow forward." }
         return engine.stopReason ?? status
     }
     private func tick() {
@@ -348,7 +419,7 @@ struct LogEntry: Identifiable {
                     engine.reset("Timecode processing fell behind. Re-arm after the Mac recovers."); continue
                 }
                 if let previous = lastLTCReceived, frame.hostSeconds - previous > engine.lossTimeout {
-                    rateDetector.reset(); detectedRate = nil
+                    rateDetector.reset(preservingRate: true); detectedRate = nil
                 }
                 lastLTCReceived = frame.hostSeconds
                 guard frame.reverse == 0 else {
@@ -360,10 +431,10 @@ struct LogEntry: Identifiable {
                 if detectedRate != detected { detectedRate = detected }
                 guard let detected else {
                     rateSamples = 0
-                    suspendTimecode("Measuring LTC rate… allow two seconds of steady timecode.")
+                    suspendTimecode("Verifying LTC rate… waiting for steady timecode.")
                     continue
                 }
-                if autoDetectRate, show.cues.isEmpty, show.rate != detected {
+                if autoDetectRate, !showLocked, show.cues.isEmpty, show.rate != detected {
                     suspendTimecode("Detected \(detected.title). Acquiring timecode…")
                     show.rate = detected; changed()
                 }
@@ -376,7 +447,7 @@ struct LogEntry: Identifiable {
                 rateSamples += 1
                 if rateSamples >= 3 {
                     accept(frame: number, at: frame.hostSeconds)
-                    if engine.locked, engine.mode == .idle, engine.stopReason?.hasPrefix("Measuring LTC") == true {
+                    if engine.locked, engine.mode == .idle, engine.stopReason?.hasPrefix("Verifying LTC") == true {
                         engine.stop("LTC locked at \(detected.title). Ready to record or follow.")
                     }
                 }
@@ -390,6 +461,7 @@ struct LogEntry: Identifiable {
             lastUITick = now
             if locked != engine.locked { locked = engine.locked }
             if mode != engine.mode { mode = engine.mode }
+            if engine.locked, engine.mode == .follow, playbackFrame != engine.currentFrame { playbackFrame = engine.currentFrame }
             if (!usesInternalClock || clockRunning), currentFrame != engine.currentFrame { currentFrame = engine.currentFrame }
             if let frame = engine.currentFrame {
                 let text = Timecode(frameNumber: frame, rate: show.rate).description
@@ -407,6 +479,7 @@ struct LogEntry: Identifiable {
         let wasLocked = engine.locked
         let cues = engine.receive(frame: frame, now: now, show: show)
         if wasLocked && !engine.locked { cancelPendingOutput() }
+        if engine.locked, engine.mode == .record { reviewRecordingRange(at: frame) }
         for cue in cues { enqueue(cue, at: now) }
     }
 
@@ -566,9 +639,10 @@ struct LogEntry: Identifiable {
     }
     @discardableResult private func capture(target: SlideTarget, label: String, frame capturedFrame: Int? = nil) -> Bool {
         checkTimecodeFreshness()
-        guard engine.mode == .record, engine.locked, let frame = capturedFrame ?? engine.currentFrame else {
-            return false
-        }
+        guard !showLocked, !manualTakeoverActive, engine.mode == .record, engine.locked,
+              let frame = capturedFrame ?? engine.currentFrame else { return false }
+        reviewRecordingRange(at: frame)
+        guard recordingOverlap == nil else { return false }
         let cue = Cue(label: label, frame: frame, target: target)
         show.cues.append(cue); selectedCue = cue.id
         if let section = show.cueSections.first(where: { $0.cues.contains(where: { $0.id == cue.id }) }) { collapsedCueSections.remove(section.id) }
@@ -577,6 +651,7 @@ struct LogEntry: Identifiable {
         return true
     }
     private func enqueue(_ cue: Cue, at timestamp: TimeInterval) {
+        guard !manualTakeoverActive else { return }
         if dryRun || simulation {
             lastFired = cue.id
             log("DRY RUN · \(cue.label) → slide \(cue.target.slideIndex + 1)")
@@ -652,13 +727,13 @@ struct LogEntry: Identifiable {
         }
     }
     func newShow() {
-        guard !operationBlocked, !isArmed else { return }
+        guard canEditShow else { return }
         guard confirmReplacement() else { return }
         stopInput(); simulation = false; presentation = nil; currentSlideIndex = nil; selectionReady = false
-        show = CueShow(); showURL = nil; selectedCue = nil; collapsedCueSections.removeAll(); resetInternalPosition(); changed()
+        show = CueShow(); showURL = nil; selectedCue = nil; playbackFrame = nil; collapsedCueSections.removeAll(); resetInternalPosition(); changed()
     }
     func openShow() {
-        guard !operationBlocked, !isArmed else { return }
+        guard canEditShow else { return }
         guard confirmReplacement() else { return }
         let panel = NSOpenPanel(); panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.init(filenameExtension: "procue") ?? .json, .json]
@@ -666,19 +741,20 @@ struct LogEntry: Identifiable {
         openShow(url)
     }
     func openShow(_ url: URL) {
+        guard canEditShow else { return }
         do {
             let loaded = try CueShow.load(from: url)
             stopInput(); simulation = false; presentation = nil; currentSlideIndex = nil; selectionReady = false
-            show = loaded; showURL = url; selectedCue = nil; collapsedCueSections.removeAll(); resetInternalPosition(); changed(); dirty = false
+            show = loaded; showURL = url; selectedCue = nil; playbackFrame = nil; collapsedCueSections.removeAll(); resetInternalPosition(); changed(); dirty = false
             status = "Loaded \(show.name). Start your timecode source to rehearse."
         } catch { fail(error) }
     }
     func deleteSelected() {
-        guard !operationBlocked, !isArmed, let selectedCue else { return }
+        guard canEditShow, let selectedCue else { return }
         show.cues.removeAll { $0.id == selectedCue }; self.selectedCue = nil; changed()
     }
     func updateCue(_ updated: Cue) {
-        guard !operationBlocked, !isArmed, let index = show.cues.firstIndex(where: { $0.id == updated.id }) else { return }
+        guard canEditShow, let index = show.cues.firstIndex(where: { $0.id == updated.id }) else { return }
         var candidate = show; candidate.cues[index] = updated
         do { try candidate.validate(); show = candidate; changed() } catch { fail(error) }
     }
@@ -695,7 +771,7 @@ struct LogEntry: Identifiable {
         if timecodeSource == .internalClock { displayInternalPosition(now: pc_host_seconds()) }
     }
     func loadDemo() {
-        guard !operationBlocked, !isArmed else { return }
+        guard canEditShow else { return }
         guard confirmReplacement() else { return }
         stopInput(); simulation = true; dryRun = true; recordSource = .both; currentSlideIndex = nil; selectionReady = true
         let uuid = "773A1322-AF64-4A04-B471-71DA0D553489"

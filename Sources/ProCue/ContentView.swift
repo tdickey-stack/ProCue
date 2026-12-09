@@ -26,7 +26,7 @@ struct ContentView: View {
             header
             Divider()
             HStack(alignment: .top, spacing: 0) {
-                VStack(spacing: 18) {
+                VStack(spacing: 12) {
                     clockPanel
                     cueList
                     slidePanel
@@ -44,7 +44,7 @@ struct ContentView: View {
                     } label: {
                         HStack { Text("Activity").font(.system(size: 12, weight: .semibold)); Spacer(); Text(model.logs.first?.message ?? "Ready for rehearsal").lineLimit(1).font(.system(size: 11)).foregroundStyle(.secondary) }
                     }
-                }.padding(22).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 if model.settingsVisible {
                     Divider()
                     inspector.frame(width: 295)
@@ -69,26 +69,27 @@ struct ContentView: View {
             }
             Rectangle().fill(.white.opacity(0.12)).frame(width: 1, height: 30).padding(.horizontal, 8)
             VStack(alignment: .leading, spacing: 4) {
-                TextField("Show name", text: Binding(get: { model.show.name }, set: { if model.show.name != $0 { model.show.name = $0; model.changed() } }))
-                    .font(.system(size: 13, weight: .semibold)).textFieldStyle(.plain).disabled(model.isArmed)
+                TextField("Show name", text: Binding(get: { model.show.name }, set: model.renameShow))
+                    .font(.system(size: 13, weight: .semibold)).textFieldStyle(.plain).disabled(!model.canEditShow)
                 Text(model.showURL?.lastPathComponent ?? (model.dirty ? "Working copy · autosaved locally" : "New show"))
                     .font(.system(size: 10)).foregroundStyle(.secondary)
             }.frame(minWidth: 90, maxWidth: 220, alignment: .leading)
             Spacer()
-            Button { model.newShow() } label: { Label("New", systemImage: "doc.badge.plus") }.disabled(model.isArmed || model.operationBlocked).help("New Show")
-            Button { model.openShow() } label: { Label("Open", systemImage: "folder") }.disabled(model.isArmed || model.operationBlocked)
+            Button { model.newShow() } label: { Label("New", systemImage: "doc.badge.plus") }.disabled(!model.canEditShow).help("New Show")
+            Button { model.openShow() } label: { Label("Open", systemImage: "folder") }.disabled(!model.canEditShow)
             Button { model.save() } label: { Label(model.dirty ? "Save…" : "Save", systemImage: "square.and.arrow.down") }
-            Button("Demo") { model.loadDemo() }.disabled(model.isArmed || model.operationBlocked).help("Open Rehearsal Demo")
+            Button("Demo") { model.loadDemo() }.disabled(!model.canEditShow).help("Open Rehearsal Demo")
             CheckForUpdatesButton(model: model, updater: model.updater, title: "Updates")
             ModeButtons(model: model)
+            ShowLockButton(model: model)
             Button { model.settingsVisible.toggle() } label: { Image(systemName: "gearshape") }
                 .tint(model.settingsVisible ? accent : .secondary)
                 .help(model.settingsVisible ? "Hide Settings" : "Show Settings")
                 .accessibilityLabel(model.settingsVisible ? "Hide Settings" : "Show Settings")
-        }.buttonStyle(.bordered).padding(.horizontal, 24).padding(.vertical, 18)
+        }.buttonStyle(.bordered).padding(.horizontal, 24).padding(.vertical, 14)
     }
     private var clockPanel: some View {
-        VStack(spacing: 15) {
+        VStack(spacing: 12) {
             HStack {
                 badge(model.timecodeHeading, color: model.usesInternalClock ? .orange : accent)
                 Spacer()
@@ -98,7 +99,7 @@ struct ContentView: View {
                 Text(model.show.rate.title).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).padding(.leading, 10)
             }
             Text(model.clockText)
-                .font(.system(size: 66, weight: .medium, design: .monospaced)).tracking(2)
+                .font(.system(size: 60, weight: .medium, design: .monospaced)).tracking(2)
                 .foregroundStyle(model.locked ? Color.white : Color.white.opacity(0.38))
                 .minimumScaleFactor(0.6).lineLimit(1)
                 .accessibilityLabel("Timecode \(model.clockText)")
@@ -112,19 +113,22 @@ struct ContentView: View {
                 }.tint(model.mode == .follow ? mint : accent).disabled((!model.canFollow || model.isArmed) && model.mode != .follow)
                 Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill").frame(width: 75, height: 26) }
                     .keyboardShortcut(.escape, modifiers: [])
+                TakeOverButton(model: model)
                 Spacer()
                 if model.usesInternalClock {
                     Button { model.resetClock() } label: { Image(systemName: "arrow.counterclockwise") }.help("Reset clock to the selected start time; stops recording and playback").disabled(model.operationBlocked)
                     Button(model.clockRunning ? "Pause Clock" : "Start Clock") { model.toggleClock() }.disabled(model.operationBlocked)
                 }
             }.buttonStyle(.borderedProminent).controlSize(.large)
+            LiveTransportNotice(model: model)
+            NextCueDisplay(model: model)
             HStack(spacing: 8) {
                 Image(systemName: model.dryRun || model.simulation ? "eye" : "bolt.fill")
                 Text(model.dryRun || model.simulation ? "DRY RUN · Slide commands stay inside ProCue" : "LIVE OUTPUT · ProCue controls ProPresenter")
                     .font(.system(size: 10, weight: .semibold)).tracking(0.4)
                 Spacer()
             }.foregroundStyle(model.dryRun || model.simulation ? .orange : mint)
-        }.padding(20).background(panel, in: RoundedRectangle(cornerRadius: 12))
+        }.padding(16).background(panel, in: RoundedRectangle(cornerRadius: 12))
     }
     private var cueList: some View {
         VStack(spacing: 10) {
@@ -132,29 +136,26 @@ struct ContentView: View {
                 Text("Cue list").font(.system(size: 15, weight: .semibold))
                 Text("\(model.show.cues.count)").font(.system(size: 10, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 3).background(.white.opacity(0.08), in: Capsule())
                 Spacer()
-                if let next = model.nextCue {
-                    Text("NEXT  \(Timecode(frameNumber: next.frame + model.show.playbackOffsetFrames, rate: model.show.rate).description)")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced)).foregroundStyle(mint)
-                }
-                Button { model.showingManualCue = true } label: { Label("Add Cue", systemImage: "plus") }.disabled(model.isArmed || model.operationBlocked)
-                Button { model.settingsVisible = true } label: { Image(systemName: "pencil") }.disabled(model.selectedCue == nil || model.isArmed).help("Edit selected cue")
+                AutoFollowListToggle(model: model)
+                Button { model.showingManualCue = true } label: { Label("Add Cue", systemImage: "plus") }.disabled(!model.canEditShow)
+                Button { model.settingsVisible = true } label: { Image(systemName: "pencil") }.disabled(model.selectedCue == nil || !model.canEditShow).help("Edit selected cue")
                 Button {
                     let ids = Set(model.show.cueSections.map(\.id))
                     model.collapsedCueSections = ids.isSubset(of: model.collapsedCueSections) ? [] : ids
-                } label: { Image(systemName: "list.bullet.indent") }.help("Collapse or expand all songs").disabled(model.show.cues.isEmpty)
-                Button { model.deleteSelected() } label: { Image(systemName: "trash") }.buttonStyle(.borderless).disabled(model.selectedCue == nil || model.isArmed).help("Delete selected cue")
+                } label: { Image(systemName: "list.bullet.indent") }.help("Collapse or expand all songs").disabled(model.show.cues.isEmpty || model.followsCueList)
+                Button { model.deleteSelected() } label: { Image(systemName: "trash") }.buttonStyle(.borderless).disabled(model.selectedCue == nil || !model.canEditShow).help("Delete selected cue")
             }
             if model.show.cues.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "list.bullet.rectangle").font(.system(size: 30)).foregroundStyle(accent.opacity(0.7))
                     Text("Your next rehearsal becomes the cue list.").font(.system(size: 14, weight: .medium))
                     Text("Connect ProPresenter and arm Record, or add a manual cue.\nSlide changes are grouped by song with their timecode.").font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button("Try the rehearsal demo") { model.loadDemo() }.padding(.top, 4)
+                    Button("Try the rehearsal demo") { model.loadDemo() }.disabled(!model.canEditShow).padding(.top, 4)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).background(panel.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
             } else {
                 GroupedCueList(model: model, editing: true)
             }
-        }.frame(minHeight: 200, maxHeight: .infinity)
+        }.frame(minHeight: 120, maxHeight: .infinity)
     }
     private var slidePanel: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -171,6 +172,7 @@ struct ContentView: View {
             }
             if let presentation = model.presentation {
                 SlideTransport(model: model)
+                if model.recordingOverlap == nil {
                 ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     HStack(spacing: 9) {
@@ -185,6 +187,7 @@ struct ContentView: View {
                     }
                 }.frame(height: 107)
                     .onChange(of: model.currentSlideIndex) { index in if let index { proxy.scrollTo(index, anchor: .center) } }
+                }
                 }
             } else {
                 HStack {
@@ -278,7 +281,7 @@ struct ContentView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 12) {
                     sectionLabel("03", "Recording & output")
-                    Picker("Record using", selection: $model.recordSource) { ForEach(RecordSource.allCases) { Text($0.rawValue).tag($0) } }.labelsHidden().disabled(model.isArmed)
+                    Picker("Record using", selection: $model.recordSource) { ForEach(RecordSource.allCases) { Text($0.rawValue).tag($0) } }.labelsHidden().disabled(!model.canEditShow)
                     if model.recordSource.includesProPresenter {
                         Text(model.streamReady ? "Slide-change events connected. Repeated clicks on the same active slide may not produce an event." : "Connect ProPresenter to receive slide-change events.").font(.system(size: 10)).foregroundStyle(.secondary)
                     }
@@ -290,14 +293,14 @@ struct ContentView: View {
                     HStack {
                         Text("Playback offset").font(.system(size: 11))
                         Spacer()
-                        TextField("0", value: Binding(get: { model.show.playbackOffsetFrames }, set: { let value = min(300, max(-300, $0)); if value != model.show.playbackOffsetFrames { model.show.playbackOffsetFrames = value; model.changed() } }), format: .number).frame(width: 44).textFieldStyle(.roundedBorder)
+                        TextField("0", value: Binding(get: { model.show.playbackOffsetFrames }, set: model.setPlaybackOffset), format: .number).frame(width: 44).textFieldStyle(.roundedBorder)
                         Text("fr").font(.system(size: 10)).foregroundStyle(.secondary)
-                    }.disabled(model.isArmed)
+                    }.disabled(!model.canEditShow)
                     Text("Negative = earlier · Positive = later").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
                 if let cue = model.show.cues.first(where: { $0.id == model.selectedCue }) {
                     Divider()
-                    CueEditor(cue: cue, rate: model.show.rate, commit: model.updateCue).id(cue.id).disabled(model.isArmed)
+                    CueEditor(cue: cue, rate: model.show.rate, commit: model.updateCue).id(cue.id).disabled(!model.canEditShow)
                 }
             }.padding(20)
         }.background(panel.opacity(0.35))

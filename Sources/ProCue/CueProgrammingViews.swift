@@ -22,7 +22,7 @@ extension AppModel {
     }
 
     func addManualCue(timecode: String, label: String, slideNumber: Int, destination: ManualCueDestination) throws {
-        guard !isArmed, !operationBlocked else { throw ProCueError.api("Stop recording or following before editing cues.") }
+        guard canEditShow else { throw ProCueError.api("Unlock the show and stop recording or following before editing cues.") }
         guard (1...100_000).contains(slideNumber) else { throw ProCueError.api("Enter a slide number starting at 1.") }
         var target = destination.target
         target.slideIndex = slideNumber - 1
@@ -86,7 +86,7 @@ struct ManualCueSheet: View {
                         try model.addManualCue(timecode: timecode, label: label, slideNumber: slide, destination: destination)
                         dismiss()
                     } catch { self.error = error.localizedDescription }
-                }.keyboardShortcut(.defaultAction).disabled(destination == nil || model.isArmed || model.operationBlocked)
+                }.keyboardShortcut(.defaultAction).disabled(destination == nil || !model.canEditShow)
             }
         }.textFieldStyle(.roundedBorder).padding(26).frame(width: 500)
             .onAppear {
@@ -110,13 +110,17 @@ struct GroupedCueList: View {
                     ForEach(sections) { section in
                         VStack(spacing: 3) {
                             Button {
+                                guard !model.followsCueList else { return }
                                 if !model.collapsedCueSections.insert(section.id).inserted { model.collapsedCueSections.remove(section.id) }
                             } label: {
                                 HStack(spacing: 9) {
-                                    Image(systemName: model.collapsedCueSections.contains(section.id) ? "chevron.right" : "chevron.down").frame(width: 10)
+                                    Image(systemName: model.sectionIsCollapsed(section) ? "chevron.right" : "chevron.down").frame(width: 10)
                                     Image(systemName: "music.note.list").foregroundStyle(.mint)
                                     Text(section.name).fontWeight(.semibold).lineLimit(1)
                                     Text("\(section.cues.count) cues").foregroundStyle(.secondary)
+                                    if let current = model.activeCue, section.cues.contains(where: { $0.id == current.id }) {
+                                        Text("CURRENT · Slide \(current.target.slideIndex + 1)").font(.system(size: 10, weight: .bold)).foregroundStyle(.mint)
+                                    }
                                     Spacer()
                                     if let first = section.cues.first {
                                         Text(Timecode(frameNumber: first.frame, rate: model.show.rate).description)
@@ -124,9 +128,11 @@ struct GroupedCueList: View {
                                     }
                                 }.font(.system(size: 12)).padding(10).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
                                     .contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityLabel("\(model.collapsedCueSections.contains(section.id) ? "Expand" : "Collapse") \(section.name), \(section.cues.count) cues")
+                            }.buttonStyle(.plain)
+                                .help(model.followsCueList ? "Auto Follow controls this song. Turn it off to browse manually." : "Expand or collapse this song")
+                                .accessibilityLabel("\(model.sectionIsCollapsed(section) ? "Expand" : "Collapse") \(section.name), \(section.cues.count) cues")
                                 .id(section.id.uuidString)
-                            if !model.collapsedCueSections.contains(section.id) {
+                            if !model.sectionIsCollapsed(section) {
                                 ForEach(section.cues) { cue in
                                     Button { model.selectedCue = cue.id } label: {
                                         HStack(spacing: 10) {
@@ -138,23 +144,24 @@ struct GroupedCueList: View {
                                             Spacer(minLength: 5)
                                             Text("Slide \(cue.target.slideIndex + 1)").font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
                                         }.padding(9).padding(.leading, 15)
-                                            .background(model.selectedCue == cue.id && editing ? Color.purple.opacity(0.22) : cue.id == model.nextCue?.id ? Color.mint.opacity(0.09) : Color.white.opacity(0.02), in: RoundedRectangle(cornerRadius: 6))
+                                            .background(cue.id == model.activeCue?.id ? Color.mint.opacity(0.18) : model.selectedCue == cue.id && editing ? Color.purple.opacity(0.22) : cue.id == model.nextCue?.id ? Color.mint.opacity(0.09) : Color.white.opacity(0.02), in: RoundedRectangle(cornerRadius: 6))
                                             .contentShape(Rectangle()).opacity(cue.enabled ? 1 : 0.45)
-                                    }.buttonStyle(.plain).id(cue.id)
+                                    }.buttonStyle(.plain).id(cue.id.uuidString + "/cue")
                                 }
                             }
                         }
                     }
                 }
             }
-            .onChange(of: model.nextCue?.id) { id in
-                guard model.mode == .follow, let id,
-                      let section = sections.first(where: { $0.cues.contains(where: { $0.id == id }) }) else { return }
-                if model.collapsedCueSections.contains(section.id) { proxy.scrollTo(section.id.uuidString, anchor: .center) }
-                else { proxy.scrollTo(id, anchor: .center) }
+            .task(id: model.playbackScrollTarget) {
+                guard let target = model.playbackScrollTarget else { return }
+                // Let SwiftUI insert the newly expanded rows before positioning them.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                proxy.scrollTo(target, anchor: .center)
             }
             .onChange(of: model.selectedCue) { id in
-                if let id { proxy.scrollTo(id, anchor: model.mode == .record ? .bottom : .center) }
+                if !model.followsCueList, let id { proxy.scrollTo(id.uuidString + "/cue", anchor: model.mode == .record ? .bottom : .center) }
             }
         }
     }

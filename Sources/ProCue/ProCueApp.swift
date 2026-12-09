@@ -38,19 +38,21 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
                 Divider()
             }
             CommandGroup(replacing: .newItem) {
-                Button("New Show") { model.newShow() }.keyboardShortcut("n").disabled(model.isArmed)
-                Button("Open Show…") { model.openShow() }.keyboardShortcut("o").disabled(model.isArmed)
+                Button("New Show") { model.newShow() }.keyboardShortcut("n").disabled(!model.canEditShow)
+                Button("Open Show…") { model.openShow() }.keyboardShortcut("o").disabled(!model.canEditShow)
                 Divider()
                 Button("Save Show") { model.save() }.keyboardShortcut("s")
                 Button("Save Show As…") { model.save(as: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
                 Divider()
-                Button("Add Manual Cue…") { model.showingManualCue = true }.keyboardShortcut("a", modifiers: [.command, .shift]).disabled(model.isArmed || model.operationBlocked)
+                Button("Add Manual Cue…") { model.showingManualCue = true }.keyboardShortcut("a", modifiers: [.command, .shift]).disabled(!model.canEditShow)
             }
             CommandMenu("Display") {
                 Button("Edit Mode") { model.layout = .workspace }.keyboardShortcut("1")
                 Button("Show Mode") { model.layout = .expanded }.keyboardShortcut("2")
                 Toggle("Compact Show", isOn: Binding(get: { model.layout == .compact }, set: { model.layout = $0 ? .compact : .expanded }))
                 Toggle("Show Settings", isOn: $model.settingsVisible)
+                Toggle("Lock Show", isOn: Binding(get: { model.showLocked }, set: model.setShowLocked))
+                Toggle("Auto Follow Cue List", isOn: $model.autoFollowCueList)
                 Divider()
                 Toggle("Always on Top", isOn: $model.alwaysOnTop)
             }
@@ -62,10 +64,12 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
                 Button("Follow Timecode") { model.arm(.follow) }.keyboardShortcut("p", modifiers: [.command, .shift]).disabled(!model.canFollow || model.isArmed)
                 Button(model.clockRunning ? "Pause Internal Clock" : "Start Internal Clock") { model.toggleClock() }.keyboardShortcut("t", modifiers: [.command, .shift]).disabled(!model.usesInternalClock || model.operationBlocked)
                 Button("Reset Internal Clock") { model.resetClock() }.disabled(!model.usesInternalClock || model.operationBlocked)
+                Button("Manual Takeover") { model.manualTakeover() }.keyboardShortcut(.escape, modifiers: [.command, .shift])
+                Button("Enable ProCue") { model.enableAutomation() }.disabled(!model.manualTakeoverActive)
                 Button("Stop All Cues") { model.stop() }.keyboardShortcut(.escape, modifiers: [])
             }
             CommandGroup(replacing: .help) {
-                Button("Open Rehearsal Demo") { model.loadDemo() }.disabled(model.isArmed)
+                Button("Open Rehearsal Demo") { model.loadDemo() }.disabled(!model.canEditShow)
                 Button("ProCue Setup Guide") {
                     if let url = Bundle.main.url(forResource: "Operator Guide", withExtension: "html") { NSWorkspace.shared.open(url) }
                 }

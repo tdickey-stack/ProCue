@@ -7,7 +7,7 @@ struct ProgrammingTests {
     let a = SlideTarget(presentationID: "773A1322-AF64-4A04-B471-71DA0D553489", presentationName: "Song A", slideIndex: 0)
     let b = SlideTarget(presentationID: "11111111-1111-4111-8111-111111111111", presentationName: "Song B", slideIndex: 1)
 
-    @Test func followsAcrossSongGapsWithoutReplayingOrCatchingUp() {
+    @Test func followsAcrossSongGapsByRestoringOnlyTheLatestCue() {
         var engine = ChaseEngine()
         let show = CueShow(cues: [Cue(label: "A", frame: 105, target: a), Cue(label: "Missed", frame: 200, target: a), Cue(label: "B", frame: 305, target: b)])
         expectTrue(engine.arm(.follow))
@@ -17,10 +17,12 @@ struct ProgrammingTests {
         #expect(engine.receive(frame: 105, now: 30.17, show: show).map(\.label) == ["A"])
         engine.watchdog(now: 31)
         #expect(engine.mode == .follow && !engine.locked)
-        for frame in 300...304 { #expect(engine.receive(frame: frame, now: 40 + Double(frame - 300) / 30, show: show).isEmpty) }
+        let restored = (300...304).flatMap { engine.receive(frame: $0, now: 40 + Double($0 - 300) / 30, show: show) }
+        #expect(restored.map(\.label) == ["Missed"])
         #expect(engine.receive(frame: 305, now: 40.17, show: show).map(\.label) == ["B"])
-        // Returning to an already-played section does not replay it until Stop/re-arm.
-        for frame in 100...105 { #expect(engine.receive(frame: frame, now: 50 + Double(frame - 100) / 30, show: show).isEmpty) }
+        // A backward seek establishes a new chase position; subsequent cues run again.
+        let replay = (100...105).flatMap { engine.receive(frame: $0, now: 50 + Double($0 - 100) / 30, show: show) }
+        #expect(replay.map(\.label) == ["A"])
         engine.stop()
         engine.watchdog(now: 60)
         for frame in 300...305 { #expect(engine.receive(frame: frame, now: 70 + Double(frame - 300) / 30, show: show).isEmpty) }
@@ -130,5 +132,39 @@ struct ProgrammingTests {
         try await waitFor { model.lastFired == next.id }
         model.stop()
         #expect(!model.isArmed)
+    }
+
+    @Test func overlappingTakePausesBothSourcesUntilApprovedAndPreservesOriginals() async throws {
+        let port = try #require(ProcessInfo.processInfo.environment["PROCUE_TEST_RECORDING_PORT"].flatMap(Int.init))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = AppModel(recoveryDirectory: directory)
+        let fixture = ProPresenterClient(port: port)
+        defer { model.shutdown(); fixture.close(); try? FileManager.default.removeItem(at: directory) }
+        _ = try await fixture.request("/fixture/reset")
+        model.port = String(port); model.connect()
+        try await waitFor { model.connected && model.streamReady && model.selectionReady }
+        let presentation = try #require(model.presentation)
+        let original = try [Cue(label: "Original start", frame: 0, target: presentation.target(at: 0)),
+                            Cue(label: "Original end", frame: 900, target: presentation.target(at: 2))]
+        model.show = CueShow(cues: original)
+        model.changeTimecodeSource(.internalClock); model.setDryRun(false)
+        model.arm(.record); model.toggleClock()
+        try await waitFor { model.locked && model.recordingOverlap != nil }
+        #expect(model.mode == .record && !model.canNavigateSlides)
+        model.triggerSlide(presentation.slides[1])
+        try await fixture.trigger(presentation.target(at: 1))
+        try await Task.sleep(nanoseconds: 120_000_000)
+        #expect(model.show.cues == original)
+        model.allowRecordingOverlap()
+        #expect(model.recordingOverlap == nil && model.canNavigateSlides)
+        model.triggerSlide(presentation.slides[2])
+        try await waitFor { model.show.cues.count == 3 }
+        try await Task.sleep(nanoseconds: 120_000_000)
+        #expect(Array(model.show.cues.prefix(2)) == original && model.show.cues.count == 3)
+        model.setShowLocked(true)
+        #expect(!model.isArmed && model.recordingOverlap == nil)
+        try await fixture.trigger(presentation.target(at: 0))
+        try await Task.sleep(nanoseconds: 120_000_000)
+        #expect(model.show.cues.count == 3)
     }
 }
