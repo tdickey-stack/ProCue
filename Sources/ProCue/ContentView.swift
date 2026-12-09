@@ -16,6 +16,7 @@ struct ContentView: View {
         .sheet(isPresented: $model.showingManualCue) { ManualCueSheet(model: model) }
         .sheet(item: $model.editingCue) { cue in EditCueSheet(model: model, cue: cue) }
         .sheet(item: $model.shiftingSong) { request in SongTimecodeSheet(model: model, request: request) }
+        .sheet(item: $model.pendingRecordingRequest) { request in RecordingTakeSheet(model: model, request: request) }
         .onChange(of: model.canEditShow) { allowed in
             if !allowed { model.editingCue = nil; model.shiftingSong = nil; model.pendingSongDeletion = nil }
         }
@@ -123,7 +124,7 @@ struct ContentView: View {
                 .minimumScaleFactor(0.6).lineLimit(1)
                 .accessibilityLabel("Timecode \(model.clockText)")
             HStack(spacing: 10) {
-                Button { model.arm(.record) } label: {
+                Button { model.requestRecording() } label: {
                     Label(model.recordButtonTitle, systemImage: "record.circle")
                         .frame(width: 120, height: 26)
                 }.tint(model.mode == .record ? .red : nil).disabled((!model.canRecord || model.isArmed) && model.mode != .record)

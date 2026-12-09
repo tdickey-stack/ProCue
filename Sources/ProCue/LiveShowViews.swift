@@ -43,10 +43,11 @@ struct LiveTransportNotice: View {
                 Text("Recording paused · Existing cue range").font(.system(size: 12, weight: .bold)).foregroundStyle(.orange)
                 Text("\(overlap.song): \(overlap.cueCount) cues, \(Timecode(frameNumber: overlap.firstFrame, rate: model.show.rate).description)–\(Timecode(frameNumber: overlap.lastFrame, rate: model.show.rate).description)")
                     .font(.system(size: 11)).lineLimit(compact ? 2 : 3)
-                Text("Keep both takes to resume adding cues. Existing cues stay unchanged.").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text("Use Punch In to replace a section, or New Take for the whole selected song. Adding alongside keeps both sets active.").font(.system(size: 10)).foregroundStyle(.secondary)
+                Button("Punch In / New Take…") { model.restartRecordingOptions() }.controlSize(.small)
                 HStack {
                     Button("Stop Recording") { model.stop() }
-                    Button("Keep Both Takes") { model.allowRecordingOverlap() }
+                    Button("Add Alongside") { model.allowRecordingOverlap() }
                 }.controlSize(.small)
             }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))

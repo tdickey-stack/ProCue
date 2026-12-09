@@ -148,7 +148,7 @@ struct ShowView: View {
                         .popover(isPresented: $showingRecordingReview) { LiveTransportNotice(model: model, compact: true).padding(8).frame(width: 300) }
                         .onChange(of: model.recordingOverlap == nil) { resolved in if resolved { showingRecordingReview = false } }
                 } else {
-                    Button { model.arm(.record) } label: { Label("Record", systemImage: "record.circle") }
+                    Button { model.requestRecording() } label: { Label("Record", systemImage: "record.circle") }
                         .tint(.red).disabled(!model.canRecord || model.isArmed)
                         .accessibilityLabel(model.recordButtonTitle).help(model.recordButtonTitle)
                     Button { model.arm(.follow) } label: { Image(systemName: "play.fill") }
@@ -175,7 +175,7 @@ struct ShowView: View {
             statusStrip
             clock
             HStack(spacing: 10) {
-                Button { model.arm(.record) } label: { Label(model.recordButtonTitle, systemImage: "record.circle") }
+                Button { model.requestRecording() } label: { Label(model.recordButtonTitle, systemImage: "record.circle") }
                     .disabled(!model.canRecord || model.isArmed).tint(.red)
                 Button { model.arm(.follow) } label: { Label(model.followButtonTitle, systemImage: "play.fill") }
                     .disabled(!model.canFollow || model.isArmed)

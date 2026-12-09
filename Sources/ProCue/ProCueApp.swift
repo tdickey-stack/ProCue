@@ -69,7 +69,7 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
                 Button("Previous Slide") { model.previousSlideAction() }.keyboardShortcut(.leftArrow, modifiers: [.command]).disabled(!model.canNavigateSlides || model.previousSlide == nil)
                 Button("Next Slide") { model.nextSlideAction() }.keyboardShortcut(.rightArrow, modifiers: [.command]).disabled(!model.canNavigateSlides || model.nextSlide == nil)
                 Divider()
-                Button("Record Cues") { model.arm(.record) }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(!model.canRecord || model.isArmed)
+                Button("Record Cues") { model.requestRecording() }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(!model.canRecord || model.isArmed)
                 Button("Follow Timecode") { model.arm(.follow) }.keyboardShortcut("p", modifiers: [.command, .shift]).disabled(!model.canFollow || model.isArmed)
                 Button(model.clockRunning ? "Pause Internal Clock" : "Start Internal Clock") { model.toggleClock() }.keyboardShortcut("t", modifiers: [.command, .shift]).disabled(!model.usesInternalClock || model.operationBlocked)
                 Button("Reset Internal Clock") { model.resetClock() }.disabled(!model.usesInternalClock || model.operationBlocked)
