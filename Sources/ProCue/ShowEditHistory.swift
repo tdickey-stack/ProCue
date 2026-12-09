@@ -49,7 +49,7 @@ extension AppModel {
         editHistory.record(name, before: before, after: editSnapshot, groupingKey: groupingKey)
         changed()
     }
-    func clearShowHistory() { editHistory = ShowEditHistory() }
+    func clearShowHistory() { editHistory = ShowEditHistory(); clearRecordingFeedback() }
     func undoShowEdit() {
         guard canUndoShowEdit, let entry = editHistory.undoEntries.popLast() else { return }
         restoreEdit(entry.before)
@@ -63,6 +63,7 @@ extension AppModel {
         log("Redid \(entry.name.lowercased()).")
     }
     private func restoreEdit(_ snapshot: ShowEditSnapshot) {
+        clearRecordingFeedback()
         show = snapshot.show
         selectedCue = snapshot.selectedCue
         selectedSongID = snapshot.selectedSongID

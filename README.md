@@ -4,9 +4,9 @@ Native macOS cue recording and playback against external SMPTE LTC or an interna
 
 ## Run
 
-Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.7.1 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
+Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.7.2 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
 
-Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.7.1-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
+Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.7.2-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
 
 For a first look, choose **Help → Open Rehearsal Demo**, **Start Clock**, then **Follow Timecode**. The demo uses simulated timecode and forcibly disables live commands. It does not test audio decoding or Dante routing.
 
@@ -104,9 +104,9 @@ Run `Scripts/test.sh` for the automated checks; keep the actual Dante/Playback r
 
 ## Cue programming and show controls
 
-ProCue follows the presentation and arrangement selected in ProPresenter, including repeated groups in playlist-specific arrangements. New cues retain the playlist item and arrangement IDs. Large Back/Next buttons (⌘← / ⌘→) navigate enabled slides without wrapping. The header offers Edit and Show mode buttons. Show opens the expanded layout, with Compact/Expand and an Always on Top pin. The gear toggles the settings panel in Edit mode. Compact Show opens at 400 × 250 points and can shrink to 360 × 230, keeping timecode, countdown, output mode, and Take Over together.
+ProCue follows the presentation and arrangement selected in ProPresenter, including repeated groups in playlist-specific arrangements. New cues retain the playlist item and arrangement IDs. Large Back/Next buttons (⌘← / ⌘→) navigate enabled slides without wrapping. The header offers Edit and Show mode buttons. Show opens the expanded layout, with Compact/Expand and an Always on Top pin. The gear toggles the settings panel in Edit mode. Compact Show opens at 400 × 250 points and can shrink to 360 × 230, keeping timecode, capture feedback or countdown, output mode, Record, and Take Over together. The Cues disclosure opens a small read-only cue list below the transport, grouped by song and scrolled to each captured cue. A green CAPTURED confirmation shows the last recorded timecode, slide, and count for this take; pending LTC events are not shown as captured.
 
-ProCue remembers the last layout, each layout’s window size and position, the settings sidebar, and Always on Top. Reopening—including after an update—restores Compact Show where you left it. If a monitor is disconnected, the window moves onto an available screen.
+ProCue remembers the last layout, each layout’s window size and position, whether the compact cue drawer is open, its separate height, the settings sidebar, and Always on Top. Reopening—including after an update—restores Compact Show where you left it. If a monitor is disconnected, the window moves onto an available screen.
 
 The startup checklist opens each launch with direct **Connect** and **Start LTC Input** actions. The **Setup** button stays available in every layout and shows how many connections are ready. An enabled input is ready to arm while waiting for LTC; live timecode does not have to be playing yet. Internal Clock needs no audio input. Check the output banner, close the checklist, then arm Record or Follow.
 

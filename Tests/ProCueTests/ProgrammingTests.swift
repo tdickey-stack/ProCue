@@ -88,11 +88,13 @@ struct ProgrammingTests {
         try await fixture.trigger(presentation.target(at: 1)) // No timecode, no recorded cue.
         try await Task.sleep(nanoseconds: 100_000_000)
         #expect(model.show.cues.isEmpty)
+        #expect(model.recordingReceipt == nil && model.lastRecordedCue == nil)
         model.toggleClock()
         try await waitFor { model.locked }
         model.triggerSlide(presentation.slides[2])
         try await Task.sleep(nanoseconds: 200_000_000)
         #expect(model.show.cues.map(\.target.slideIndex) == [0, 2]) // Opening cue plus one button press; echo not duplicated.
+        #expect(model.recordingReceipt?.count == 2 && model.lastRecordedCue?.target.slideIndex == 2)
         try await fixture.trigger(presentation.target(at: 0))
         try await waitFor { model.show.cues.count == 3 }
         #expect(model.show.cues.map(\.target.slideIndex) == [0, 2, 0])
@@ -101,6 +103,7 @@ struct ProgrammingTests {
         try await fixture.trigger(presentation.target(at: 1))
         try await Task.sleep(nanoseconds: 100_000_000)
         #expect(model.show.cues.count == 3)
+        #expect(model.recordingReceipt?.count == 3 && model.lastRecordedCue?.target.slideIndex == 0) // Paused clicks aren't capture confirmations.
         model.toggleClock()
         try await waitFor { model.locked }
         try await fixture.trigger(presentation.target(at: 2))
@@ -108,10 +111,12 @@ struct ProgrammingTests {
         model.stop()
         #expect(!model.isArmed)
         #expect(model.show.cues.map(\.target.slideIndex) == [0, 2, 0, 2])
+        #expect(model.recordingReceipt?.count == 4 && model.lastRecordedCue?.id == model.show.cues.last?.id) // Remains visible after Stop.
         #expect(model.errorMessage == nil)
         let recorded = model.show
         #expect(model.editHistory.undoEntries.count == 1 && model.undoTitle == "Undo Record Cues")
         model.undoShowEdit(); #expect(model.show.cues.isEmpty)
+        #expect(model.recordingReceipt == nil && model.lastRecordedCue == nil)
         model.redoShowEdit(); #expect(model.show == recorded)
     }
 
@@ -159,9 +164,11 @@ struct ProgrammingTests {
         try await fixture.trigger(presentation.target(at: 1))
         try await Task.sleep(nanoseconds: 120_000_000)
         #expect(model.show.cues == original)
+        #expect(model.recordingReceipt == nil)
         model.allowRecordingOverlap()
         #expect(model.recordingOverlap == nil && model.canNavigateSlides)
         #expect(model.show.cues.count == 3 && model.show.cues[2].frame == 0) // Original opening timestamp survives approval.
+        #expect(model.recordingReceipt?.count == 1 && model.lastRecordedCue?.frame == 0)
         model.triggerSlide(presentation.slides[2])
         try await waitFor { model.show.cues.count == 4 }
         try await Task.sleep(nanoseconds: 120_000_000)

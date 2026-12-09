@@ -136,11 +136,13 @@ extension RecordingWorkflowTests {
                     try await fixture.trigger(presentation.target(at: slide))
                     try await waitFor { model.currentSlideIndex == slide }
                     #expect(model.show.cues.isEmpty) // Nothing committed before rate verification.
+                    #expect(model.recordingReceipt == nil) // The compact monitor cannot claim these are captured yet.
                 }
                 try await Task.sleep(nanoseconds: UInt64(1_000_000_000 / rate.fps))
             }
             #expect(model.show.rate == rate && model.show.cues.map(\.frame) == [0, 12, 30])
             #expect(model.show.cues.map(\.target.slideIndex) == [0, 1, 2] && model.errorMessage == nil)
+            #expect(model.recordingReceipt?.count == 3 && model.lastRecordedCue?.frame == 30)
             let triggers = try JSONDecoder().decode([Int].self, from: await fixture.request("/fixture/triggers"))
             #expect(triggers == (rate.isDrop ? [2, 0, 1, 2] : [0, 1, 2])) // Starting cue adds no output command.
             model.stop(); let recorded = model.show

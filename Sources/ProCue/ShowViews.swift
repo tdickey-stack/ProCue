@@ -19,6 +19,12 @@ enum DisplayLayout: String, CaseIterable, Identifiable {
         case .expanded: NSSize(width: 780, height: 720)
         }
     }
+    func minimumSize(showingCues: Bool) -> NSSize {
+        NSSize(width: minimumSize.width, height: minimumSize.height + (self == .compact && showingCues ? 180 : 0))
+    }
+    func initialSize(showingCues: Bool) -> NSSize {
+        NSSize(width: initialSize.width, height: initialSize.height + (self == .compact && showingCues ? 180 : 0))
+    }
 }
 
 struct ModeButtons: View {
@@ -67,6 +73,7 @@ struct SlideTransport: View {
 
 struct ShowView: View {
     @ObservedObject var model: AppModel
+    @State private var showingRecordingReview = false
     private var compact: Bool { model.layout == .compact }
     private var stateColor: Color { model.waitingForTimecode ? .orange : model.mode == .record ? .red : model.locked ? .mint : .orange }
     var body: some View {
@@ -107,6 +114,16 @@ struct ShowView: View {
                 .fontWeight(.bold).lineLimit(1)
             Spacer(minLength: 4)
             Text(model.show.rate.title)
+            if compact {
+                Button { model.compactCueListVisible.toggle() } label: {
+                    HStack(spacing: 4) {
+                        Text("Cues \(model.show.cues.count)")
+                        Image(systemName: model.compactCueListVisible ? "chevron.up" : "chevron.down")
+                    }
+                }.buttonStyle(.plain).foregroundStyle(.white)
+                    .accessibilityLabel(model.compactCueListVisible ? "Hide compact cue list" : "Show compact cue list")
+                    .help("Expand the cue list without leaving Compact Show")
+            }
             if compact { SetupButton(model: model, compact: true).buttonStyle(.plain) }
             else { Circle().fill(model.connected || model.simulation ? .mint : .orange).frame(width: 5, height: 5) }
         }.font(.system(size: compact ? 9 : 10)).help(model.status)
@@ -117,7 +134,9 @@ struct ShowView: View {
             OutputModeControl(model: model, compact: true)
             clock.frame(maxWidth: .infinity)
             statusStrip
-            NextCueDisplay(model: model, compact: true)
+            if model.mode == .record || (model.mode == .idle && model.lastRecordedCue != nil) {
+                CompactRecordingFeedback(model: model)
+            } else { NextCueDisplay(model: model, compact: true) }
             HStack(spacing: 6) {
                 TakeOverButton(model: model, compact: true)
                 Spacer(minLength: 0)
@@ -125,13 +144,28 @@ struct ShowView: View {
                     Button("Enable ProCue") { model.enableAutomation() }
                         .disabled(model.operationBlocked).help("Resume Follow automatically at the current timecode")
                 } else if model.recordingOverlap != nil {
-                    Button("Review Overlap") { model.layout = .expanded }.tint(.orange)
+                    Button("Review Overlap") { showingRecordingReview = true }.tint(.orange)
+                        .popover(isPresented: $showingRecordingReview) { LiveTransportNotice(model: model, compact: true).padding(8).frame(width: 300) }
+                        .onChange(of: model.recordingOverlap == nil) { resolved in if resolved { showingRecordingReview = false } }
+                } else {
+                    Button { model.arm(.record) } label: { Label("Record", systemImage: "record.circle") }
+                        .tint(.red).disabled(!model.canRecord || model.isArmed)
+                        .accessibilityLabel(model.recordButtonTitle).help(model.recordButtonTitle)
+                    Button { model.arm(.follow) } label: { Image(systemName: "play.fill") }
+                        .disabled(!model.canFollow || model.isArmed)
+                        .accessibilityLabel(model.followButtonTitle).help(model.followButtonTitle)
                 }
                 if model.usesInternalClock {
-                    Button(model.clockRunning ? "Pause" : "Start Clock") { model.toggleClock() }.disabled(model.operationBlocked)
+                    Button { model.toggleClock() } label: { Image(systemName: model.clockRunning ? "pause.circle" : "clock.badge.checkmark") }
+                        .disabled(model.operationBlocked).accessibilityLabel(model.clockRunning ? "Pause Clock" : "Start Clock")
+                        .help(model.clockRunning ? "Pause Clock" : "Start Clock")
                 }
                 Button("Stop", action: { model.stop() }).keyboardShortcut(.escape, modifiers: [])
             }.controlSize(.small).font(.system(size: 11))
+            if model.compactCueListVisible {
+                Divider()
+                CompactCueList(model: model).frame(minHeight: 165, maxHeight: .infinity)
+            }
         }
     }
     private var expandedBody: some View {

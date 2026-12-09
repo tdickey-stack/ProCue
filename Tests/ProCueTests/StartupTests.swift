@@ -11,14 +11,18 @@ struct WindowPreferenceTests {
         let store = WindowPreferences(defaults: defaults)
         #expect(store.layout == .workspace && store.settingsVisible)
         let compact = NSRect(x: 965, y: 625, width: 370, height: 260)
+        let drawer = NSRect(x: 965, y: 445, width: 370, height: 440)
         let edit = NSRect(x: 0, y: 30, width: 1320, height: 920)
         store.save(compact, for: .compact)
+        store.save(drawer, for: .compact, showingCues: true)
         store.save(edit, for: .workspace)
         store.layout = .compact
         store.settingsVisible = false
+        store.compactCueListVisible = true
         let reopened = WindowPreferences(defaults: try #require(UserDefaults(suiteName: suite)))
         #expect(reopened.layout == .compact && !reopened.settingsVisible)
         #expect(reopened.frame(for: .compact) == compact)
+        #expect(reopened.compactCueListVisible && reopened.frame(for: .compact, showingCues: true) == drawer)
         #expect(reopened.frame(for: .workspace) == edit)
         #expect(reopened.frame(for: .expanded) == nil)
         defaults.set("Obsolete layout", forKey: "displayLayout")
@@ -52,10 +56,12 @@ struct WindowPreferenceTests {
         defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
         let first = AppModel(recoveryDirectory: directory, preferences: defaults)
         first.layout = .compact; first.settingsVisible = false
+        first.compactCueListVisible = true
         first.shutdown()
         let reopened = AppModel(recoveryDirectory: directory, preferences: defaults)
         defer { reopened.shutdown() }
         #expect(reopened.layout == .compact && !reopened.settingsVisible)
+        #expect(reopened.compactCueListVisible)
         #expect(!reopened.isArmed && !reopened.inputRunning && !reopened.connected && reopened.dryRun)
         #expect(reopened.setupStepsReady == 0)
         reopened.presentStartupSetup()

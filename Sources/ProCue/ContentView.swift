@@ -24,8 +24,8 @@ struct ContentView: View {
             Button("Delete \(request.cues.count) \(request.cues.count == 1 ? "Cue" : "Cues")", role: .destructive) { model.deleteSong(request) }
         } message: { request in Text(request.confirmationMessage) }
         .disabled(model.updateInProgress)
-        .frame(minWidth: model.layout.minimumSize.width, minHeight: model.layout.minimumSize.height)
-        .background(WindowPresentation(layout: model.layout, floating: model.alwaysOnTop, preferences: model.windowPreferences))
+        .frame(minWidth: model.layout.minimumSize.width, minHeight: model.layout.minimumSize(showingCues: model.compactCueListVisible).height)
+        .background(WindowPresentation(layout: model.layout, floating: model.alwaysOnTop, compactCueListVisible: model.compactCueListVisible, preferences: model.windowPreferences))
         .background(TextUndoObservation(model: model))
         .task {
             // Allow AppKit to attach the window and restore its frame before opening the checklist.

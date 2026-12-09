@@ -1,6 +1,14 @@
 import Foundation
 import ProCueCore
 
+/// Published only after a cue is committed to the show, never for an output echo
+/// or a slide event that is still waiting for timecode verification.
+struct RecordingReceipt {
+    let cueID: UUID
+    let count: Int
+    let capturedAt: Date
+}
+
 struct BufferedRecordingAction {
     let target: SlideTarget
     let label: String

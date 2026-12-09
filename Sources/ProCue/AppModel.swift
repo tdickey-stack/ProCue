@@ -53,6 +53,10 @@ struct LogEntry: Identifiable {
     @Published var settingsVisible = true {
         didSet { windowPreferences.settingsVisible = settingsVisible }
     }
+    @Published var compactCueListVisible = false {
+        didSet { windowPreferences.compactCueListVisible = compactCueListVisible }
+    }
+    @Published private(set) var recordingReceipt: RecordingReceipt?
     @Published var showingSetup = false
     private var presentedStartupSetup = false
     @Published var showingManualCue = false
@@ -144,6 +148,7 @@ struct LogEntry: Identifiable {
         windowPreferences = WindowPreferences(defaults: preferences)
         layout = windowPreferences.layout
         settingsVisible = windowPreferences.settingsVisible
+        compactCueListVisible = windowPreferences.compactCueListVisible
         do { try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true) }
         catch { errorMessage = "Cannot create the autosave folder: \(error.localizedDescription)"; persistenceError = true }
         if FileManager.default.fileExists(atPath: recoveryURL.path) {
@@ -170,6 +175,9 @@ struct LogEntry: Identifiable {
     }
     var isArmed: Bool { mode != .idle }
     var sortedCues: [Cue] { show.sortedCues }
+    var lastRecordedCue: Cue? { show.cues.first { $0.id == recordingReceipt?.cueID } }
+    var recordingAwaitingVerification: Bool { mode == .record && !bufferedRecording.isEmpty && !locked }
+    func clearRecordingFeedback() { recordingReceipt = nil }
     var nextCue: Cue? { show.cueAfter(frame: currentFrame ?? playbackFrame ?? -1) }
     var activeCue: Cue? { mode == .follow ? sortedCues.first(where: { $0.id == lastFired }) : nil }
     var nextCueCountdown: String { guard locked, let currentFrame else { return "—" }; return show.nextCueCountdown(at: currentFrame) ?? "Done" }
@@ -357,6 +365,7 @@ struct LogEntry: Identifiable {
         cancelPendingOutput(); lastFired = nil; mode = requested; playbackFrame = nil
         if requested == .record {
             recordingUndoID = UUID()
+            clearRecordingFeedback()
             recordingRanges.begin(show: show)
             if engine.locked, let frame = engine.currentFrame { reviewRecordingRange(at: frame) }
             clearRecordingSignal(); recordedStartingSongs.removeAll()
@@ -799,6 +808,7 @@ struct LogEntry: Identifiable {
             show.cues.append(cue); selectedCue = cue.id
             if let section = show.cueSections.first(where: { $0.cues.contains(where: { $0.id == cue.id }) }) { collapsedCueSections.remove(section.id) }
         }
+        recordingReceipt = RecordingReceipt(cueID: cue.id, count: (recordingReceipt?.count ?? 0) + 1, capturedAt: Date())
         log("Recorded \(Timecode(frameNumber: frame, rate: show.rate).description) · \(label)")
         return true
     }
