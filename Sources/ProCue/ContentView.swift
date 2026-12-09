@@ -15,7 +15,13 @@ struct ContentView: View {
         }
         .sheet(isPresented: $model.showingManualCue) { ManualCueSheet(model: model) }
         .sheet(item: $model.editingCue) { cue in EditCueSheet(model: model, cue: cue) }
-        .onChange(of: model.canEditShow) { allowed in if !allowed { model.editingCue = nil } }
+        .onChange(of: model.canEditShow) { allowed in
+            if !allowed { model.editingCue = nil; model.pendingSongDeletion = nil }
+        }
+        .alert("Delete song cues?", isPresented: Binding(get: { model.pendingSongDeletion != nil }, set: { if !$0 { model.pendingSongDeletion = nil } }), presenting: model.pendingSongDeletion) { request in
+            Button("Cancel", role: .cancel) { model.pendingSongDeletion = nil }
+            Button("Delete \(request.cues.count) \(request.cues.count == 1 ? "Cue" : "Cues")", role: .destructive) { model.deleteSong(request) }
+        } message: { request in Text(request.confirmationMessage) }
         .disabled(model.updateInProgress)
         .frame(minWidth: model.layout.minimumSize.width, minHeight: model.layout.minimumSize.height)
         .background(WindowPresentation(layout: model.layout, floating: model.alwaysOnTop, preferences: model.windowPreferences))
@@ -149,7 +155,9 @@ struct ContentView: View {
                     let ids = Set(model.show.cueSections.map(\.id))
                     model.collapsedCueSections = ids.isSubset(of: model.collapsedCueSections) ? [] : ids
                 } label: { Image(systemName: "list.bullet.indent") }.help("Collapse or expand all songs").disabled(model.show.cues.isEmpty || model.followsCueList)
-                Button { model.deleteSelected() } label: { Image(systemName: "trash") }.buttonStyle(.borderless).disabled(model.selectedCue == nil || !model.canEditShow).help("Delete selected cue")
+                Button { model.deleteSelected() } label: {
+                    Label(model.selectedSongID == nil ? "Delete Cue" : "Delete Song…", systemImage: "trash")
+                }.disabled(!model.canDeleteSelection).help(model.selectedSongID == nil ? "Delete selected cue" : "Delete all cues for the selected song")
             }
             if model.show.cues.isEmpty {
                 VStack(spacing: 10) {

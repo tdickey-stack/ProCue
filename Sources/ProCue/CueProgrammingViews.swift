@@ -102,39 +102,52 @@ struct ManualCueSheet: View {
 struct GroupedCueList: View {
     @ObservedObject var model: AppModel
     var editing = false
+    @FocusState private var listFocused: Bool
     private var sections: [CueSection] { model.show.cueSections }
+    private func toggleSection(_ section: CueSection) {
+        guard !model.followsCueList else { return }
+        if !model.collapsedCueSections.insert(section.id).inserted { model.collapsedCueSections.remove(section.id) }
+    }
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 5) {
                     ForEach(sections) { section in
                         VStack(spacing: 3) {
-                            Button {
-                                guard !model.followsCueList else { return }
-                                if !model.collapsedCueSections.insert(section.id).inserted { model.collapsedCueSections.remove(section.id) }
-                            } label: {
-                                HStack(spacing: 9) {
-                                    Image(systemName: model.sectionIsCollapsed(section) ? "chevron.right" : "chevron.down").frame(width: 10)
-                                    Image(systemName: "music.note.list").foregroundStyle(.mint)
-                                    Text(section.name).fontWeight(.semibold).lineLimit(1)
-                                    Text("\(section.cues.count) cues").foregroundStyle(.secondary)
-                                    if let current = model.activeCue, section.cues.contains(where: { $0.id == current.id }) {
-                                        Text("CURRENT · Slide \(current.target.slideIndex + 1)").font(.system(size: 10, weight: .bold)).foregroundStyle(.mint)
-                                    }
-                                    Spacer()
-                                    if let first = section.cues.first {
-                                        Text(Timecode(frameNumber: first.frame, rate: model.show.rate).description)
-                                            .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-                                    }
-                                }.font(.system(size: 12)).padding(10).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-                                    .contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                                .help(model.followsCueList ? "Auto Follow controls this song. Turn it off to browse manually." : "Expand or collapse this song")
-                                .accessibilityLabel("\(model.sectionIsCollapsed(section) ? "Expand" : "Collapse") \(section.name), \(section.cues.count) cues")
-                                .id(section.id.uuidString)
+                            HStack(spacing: 0) {
+                                Button { toggleSection(section) } label: {
+                                    Image(systemName: model.sectionIsCollapsed(section) ? "chevron.right" : "chevron.down")
+                                        .font(.system(size: 12)).frame(width: 32, height: 36).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                    .disabled(model.followsCueList)
+                                    .help("Expand or collapse this song")
+                                    .accessibilityLabel("\(model.sectionIsCollapsed(section) ? "Expand" : "Collapse") \(section.name)")
+                                Button {
+                                    if editing { model.selectSong(section.presentationID); listFocused = true }
+                                    else { toggleSection(section) }
+                                } label: {
+                                    HStack(spacing: 9) {
+                                        Image(systemName: "music.note.list").foregroundStyle(.mint)
+                                        Text(section.name).fontWeight(.semibold).lineLimit(1)
+                                        Text("\(section.cues.count) cues").foregroundStyle(.secondary)
+                                        if let current = model.activeCue, section.cues.contains(where: { $0.id == current.id }) {
+                                            Text("CURRENT · Slide \(current.target.slideIndex + 1)").font(.system(size: 10, weight: .bold)).foregroundStyle(.mint)
+                                        }
+                                        Spacer()
+                                        if let first = section.cues.first {
+                                            Text(Timecode(frameNumber: first.frame, rate: model.show.rate).description)
+                                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                                        }
+                                    }.font(.system(size: 12)).padding(.vertical, 10).padding(.trailing, 10).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                    .help(editing ? "Select this song; use Delete Song to remove all its cues" : "Expand or collapse this song")
+                                    .accessibilityLabel("\(editing ? "Select" : model.sectionIsCollapsed(section) ? "Expand" : "Collapse") song \(section.name), \(section.cues.count) cues")
+                            }
+                            .background(editing && model.selectedSongID == section.presentationID ? Color.purple.opacity(0.3) : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                            .id(section.id.uuidString)
                             if !model.sectionIsCollapsed(section) {
                                 ForEach(section.cues) { cue in
-                                    Button { model.selectedCue = cue.id } label: {
+                                    Button { model.selectedCue = cue.id; if editing { listFocused = true } } label: {
                                         HStack(spacing: 10) {
                                             Image(systemName: cue.id == model.lastFired ? "checkmark.circle.fill" : cue.id == model.nextCue?.id ? "arrow.right.circle" : cue.enabled ? "circle.fill" : "circle")
                                                 .font(.system(size: 10)).frame(width: 14).foregroundStyle(cue.id == model.nextCue?.id ? .mint : .secondary)
@@ -153,6 +166,9 @@ struct GroupedCueList: View {
                     }
                 }
             }
+            .focusable(editing)
+            .focused($listFocused)
+            .onDeleteCommand { if editing { model.deleteSelected() } }
             .task(id: model.playbackScrollTarget) {
                 guard let target = model.playbackScrollTarget else { return }
                 // Let SwiftUI insert the newly expanded rows before positioning them.

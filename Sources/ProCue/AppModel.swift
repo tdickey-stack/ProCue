@@ -75,7 +75,11 @@ struct LogEntry: Identifiable {
     @Published var internalStartText = "00:00:00:00"
     @Published private(set) var autoDetectRate = true
     @Published private(set) var detectedRate: FrameRate?
-    @Published var selectedCue: UUID?
+    @Published var selectedCue: UUID? {
+        didSet { if selectedCue != nil { selectedSongID = nil } }
+    }
+    @Published var selectedSongID: String?
+    @Published var pendingSongDeletion: SongDeletion?
     @Published var lastFired: UUID?
     @Published var logs: [LogEntry] = []
     @Published var errorMessage: String?
@@ -346,7 +350,7 @@ struct LogEntry: Identifiable {
         guard !updateInProgress else { return }
         if enabled && mode == .record { stop("Recording stopped. Show locked.") }
         showLocked = enabled
-        if enabled { showingManualCue = false; editingCue = nil }
+        if enabled { showingManualCue = false; editingCue = nil; pendingSongDeletion = nil }
         log(enabled ? "Show locked. Cue editing and recording are disabled." : "Show unlocked.")
     }
     func renameShow(_ name: String) {
@@ -361,7 +365,7 @@ struct LogEntry: Identifiable {
     func manualTakeover(bringProPresenterForward: Bool = true) {
         manualTakeoverActive = true
         stop("Manual takeover. ProCue automation stopped.")
-        alwaysOnTop = false; showingManualCue = false; showingSetup = false; editingCue = nil
+        alwaysOnTop = false; showingManualCue = false; showingSetup = false; editingCue = nil; pendingSongDeletion = nil
         guard bringProPresenterForward else { return }
         // Drop the floating level immediately, before activating ProPresenter.
         for window in NSApp?.windows ?? [] { window.level = .normal }
@@ -765,7 +769,7 @@ struct LogEntry: Identifiable {
         guard canEditShow else { return }
         guard confirmReplacement() else { return }
         stopInput(); simulation = false; presentation = nil; currentSlideIndex = nil; selectionReady = false
-        show = CueShow(); showURL = nil; selectedCue = nil; playbackFrame = nil; collapsedCueSections.removeAll(); resetInternalPosition(); changed()
+        show = CueShow(); showURL = nil; selectedCue = nil; selectedSongID = nil; pendingSongDeletion = nil; playbackFrame = nil; collapsedCueSections.removeAll(); resetInternalPosition(); changed()
     }
     func openShow() {
         guard canEditShow else { return }
@@ -780,11 +784,13 @@ struct LogEntry: Identifiable {
         do {
             let loaded = try CueShow.load(from: url)
             stopInput(); simulation = false; presentation = nil; currentSlideIndex = nil; selectionReady = false
-            show = loaded; showURL = url; selectedCue = nil; playbackFrame = nil; collapsedCueSections.removeAll(); resetInternalPosition(); changed(); dirty = false
+            show = loaded; showURL = url; selectedCue = nil; selectedSongID = nil; pendingSongDeletion = nil; playbackFrame = nil; collapsedCueSections.removeAll(); resetInternalPosition(); changed(); dirty = false
             status = "Loaded \(show.name). Start your timecode source to rehearse."
         } catch { fail(error) }
     }
     func deleteSelected() {
+        guard canDeleteSelection else { return }
+        if selectedSongID != nil { requestSongDeletion(); return }
         guard canEditShow, let selectedCue else { return }
         show.cues.removeAll { $0.id == selectedCue }; self.selectedCue = nil; changed()
     }
@@ -816,7 +822,7 @@ struct LogEntry: Identifiable {
         show = CueShow(name: "Christmas rehearsal", cues: titles.enumerated().map { index, title in
             Cue(label: title, frame: 108_000 + index * 90, target: SlideTarget(presentationID: uuid, presentationName: "Christmas rehearsal", slideIndex: index))
         })
-        showURL = nil; selectedCue = nil; simulationBase = 107_700; changed()
+        showURL = nil; selectedCue = nil; selectedSongID = nil; pendingSongDeletion = nil; simulationBase = 107_700; changed()
         status = "Rehearsal mode: simulated timecode; all output is dry run. Start the clock, then Follow."
     }
     func toggleSimulation() {
