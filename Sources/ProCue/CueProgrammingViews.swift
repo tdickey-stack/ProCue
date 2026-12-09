@@ -33,11 +33,12 @@ extension AppModel {
             if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { title = presentation.slides[target.slideIndex].title }
         }
         let candidate = try show.addingManualCue(label: title, timecode: timecode, target: target)
-        show = candidate; selectedCue = candidate.cues.last?.id
-        if let section = show.cueSections.first(where: { $0.cues.contains(where: { $0.id == selectedCue }) }) {
-            collapsedCueSections.remove(section.id)
+        performShowEdit("Add Cue") {
+            show = candidate; selectedCue = candidate.cues.last?.id
+            if let section = show.cueSections.first(where: { $0.cues.contains(where: { $0.id == selectedCue }) }) {
+                collapsedCueSections.remove(section.id)
+            }
         }
-        changed()
         log("Added manual cue at \(timecode) · \(target.presentationName), slide \(slideNumber).")
     }
 }

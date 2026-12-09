@@ -33,6 +33,12 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
         .defaultSize(width: model.layout.initialSize.width, height: model.layout.initialSize.height)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(replacing: .undoRedo) {
+                Button(model.editingText ? "Undo" : model.undoTitle, action: model.undoCommand)
+                    .keyboardShortcut("z").disabled(model.editingText ? !model.textCanUndo : !model.canUndoShowEdit)
+                Button(model.editingText ? "Redo" : model.redoTitle, action: model.redoCommand)
+                    .keyboardShortcut("z", modifiers: [.command, .shift]).disabled(model.editingText ? !model.textCanRedo : !model.canRedoShowEdit)
+            }
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesButton(model: model, updater: model.updater)
                 Divider()
@@ -46,6 +52,7 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
                 Divider()
                 Button("Add Manual Cue…") { model.showingManualCue = true }.keyboardShortcut("a", modifiers: [.command, .shift]).disabled(!model.canEditShow)
                 Button("Edit Selected Cue…") { model.beginEditingCue() }.keyboardShortcut("e").disabled(model.selectedCue == nil || !model.canEditShow)
+                Button("Shift Song Timecode…") { model.beginShiftingSong() }.disabled(!model.canShiftSong)
             }
             CommandMenu("Display") {
                 Button("Edit Mode") { model.layout = .workspace }.keyboardShortcut("1")

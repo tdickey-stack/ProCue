@@ -109,6 +109,10 @@ struct ProgrammingTests {
         #expect(!model.isArmed)
         #expect(model.show.cues.map(\.target.slideIndex) == [2, 0, 2])
         #expect(model.errorMessage == nil)
+        let recorded = model.show
+        #expect(model.editHistory.undoEntries.count == 1 && model.undoTitle == "Undo Record Cues")
+        model.undoShowEdit(); #expect(model.show.cues.isEmpty)
+        model.redoShowEdit(); #expect(model.show == recorded)
     }
 
     @Test func followArmsBeforeClockStartsAndResumesAfterPause() async throws {

@@ -4,9 +4,9 @@ Native macOS cue recording and playback against external SMPTE LTC or an interna
 
 ## Run
 
-Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.6.3 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
+Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.7.0 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
 
-Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.6.3-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
+Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.7.0-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
 
 For a first look, choose **Help → Open Rehearsal Demo**, **Start Clock**, then **Follow Timecode**. The demo uses simulated timecode and forcibly disables live commands. It does not test audio decoding or Dante routing.
 
@@ -118,3 +118,7 @@ Manual cues use **Add Cue**: choose an existing/loaded presentation, slide numbe
 Select a cue and click **Edit Cue** (or **Command-E**) to open its modal editor. Change timecode, slide number, label, or enabled state, then **Save Changes**. **Cancel** discards the draft. Editing is unavailable while the show is locked or Record/Follow is armed.
 
 To remove a whole song, click its heading in **Edit** mode, then choose **Delete Song…** or press **Delete** with the cue list focused. Confirm the song name and cue count. This removes every cue for that ProPresenter presentation, including disabled cues and later appearances; the confirmation identifies repeated appearances. Cancel leaves the show unchanged. The arrow beside the name still expands/collapses the group. Show Lock and armed Record/Follow prevent deletion.
+
+**Undo / Redo:** use the header arrows or Edit → Undo / Redo (Command-Z / Command-Shift-Z). Restore deleted cues or songs, reverse cue edits and timecode shifts, and undo a recording take as one operation. History keeps the latest 50 edits for the current session. Saving preserves history; opening/new shows, changing frame rate, or restarting clears it. Show Lock and armed Record/Follow prevent show undo. Text fields keep their own typing undo.
+
+**Shift a song:** select its heading in Edit mode and choose Shift Timecode. Enter the old song start under Shift from and the new start under Shift to—for example 03:00:00:00 → 01:00:00:00. Shift from defaults to the first cue; enter the actual music start if it is earlier. All cues for that presentation move by the same frame delta, including disabled cues and later appearances, preserving relative timing and slide/arrangement targets. Preview the new range, then Shift Cues. Invalid labels or shifts outside the timecode day are rejected; overlaps are shown in the preview. The whole shift is one Undo action.

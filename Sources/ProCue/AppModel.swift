@@ -57,6 +57,11 @@ struct LogEntry: Identifiable {
     private var presentedStartupSetup = false
     @Published var showingManualCue = false
     @Published var editingCue: Cue?
+    @Published var shiftingSong: SongTimecodeShift?
+    @Published var editHistory = ShowEditHistory()
+    @Published var editingText = false
+    @Published var textCanUndo = false
+    @Published var textCanRedo = false
     @Published var collapsedCueSections = Set<UUID>()
     @Published var autoFollowCueList = true
     @Published private(set) var playbackFrame: Int?
@@ -111,6 +116,7 @@ struct LogEntry: Identifiable {
     private var saveTask: Task<Void, Never>?
     private var sessionID = UUID()
     private var transportID = UUID()
+    private var recordingUndoID = UUID()
     private var lastPosition: SlideStatus.Position?
     private var pending: [(Cue, TimeInterval)] = []
     private var overruns: UInt32 = 0
@@ -163,6 +169,7 @@ struct LogEntry: Identifiable {
     var nextCueCountdown: String { guard locked, let currentFrame else { return "—" }; return show.nextCueCountdown(at: currentFrame) ?? "Done" }
     var canEditShow: Bool { !showLocked && !isArmed && !operationBlocked }
     var followsCueList: Bool { autoFollowCueList && mode == .follow }
+    func resetCueIndicators() { lastFired = nil; playbackFrame = nil }
     func sectionIsCollapsed(_ section: CueSection) -> Bool {
         if followsCueList, let playbackFrame { return !show.expandedSections(at: playbackFrame).contains(section.id) }
         return collapsedCueSections.contains(section.id)
@@ -340,6 +347,7 @@ struct LogEntry: Identifiable {
         guard engine.arm(requested) else { return }
         cancelPendingOutput(); lastFired = nil; mode = requested; playbackFrame = nil
         if requested == .record {
+            recordingUndoID = UUID()
             recordingRanges.begin(show: show)
             if engine.locked, let frame = engine.currentFrame { reviewRecordingRange(at: frame) }
         }
@@ -350,22 +358,22 @@ struct LogEntry: Identifiable {
         guard !updateInProgress else { return }
         if enabled && mode == .record { stop("Recording stopped. Show locked.") }
         showLocked = enabled
-        if enabled { showingManualCue = false; editingCue = nil; pendingSongDeletion = nil }
+        if enabled { showingManualCue = false; editingCue = nil; shiftingSong = nil; pendingSongDeletion = nil }
         log(enabled ? "Show locked. Cue editing and recording are disabled." : "Show unlocked.")
     }
     func renameShow(_ name: String) {
         guard canEditShow, show.name != name else { return }
-        show.name = name; changed()
+        performShowEdit("Rename Show", groupingKey: "show-name") { show.name = name }
     }
     func setPlaybackOffset(_ value: Int) {
         guard canEditShow else { return }
         var candidate = show; candidate.playbackOffsetFrames = min(300, max(-300, value))
-        do { try candidate.validate(); show = candidate; changed() } catch { fail(error) }
+        do { try candidate.validate(); performShowEdit("Change Playback Offset", groupingKey: "playback-offset") { show = candidate } } catch { fail(error) }
     }
     func manualTakeover(bringProPresenterForward: Bool = true) {
         manualTakeoverActive = true
         stop("Manual takeover. ProCue automation stopped.")
-        alwaysOnTop = false; showingManualCue = false; showingSetup = false; editingCue = nil; pendingSongDeletion = nil
+        alwaysOnTop = false; showingManualCue = false; showingSetup = false; editingCue = nil; shiftingSong = nil; pendingSongDeletion = nil
         guard bringProPresenterForward else { return }
         // Drop the floating level immediately, before activating ProPresenter.
         for window in NSApp?.windows ?? [] { window.level = .normal }
@@ -475,7 +483,7 @@ struct LogEntry: Identifiable {
                 }
                 if autoDetectRate, !showLocked, show.cues.isEmpty, show.rate != detected {
                     suspendTimecode("Detected \(detected.title). Acquiring timecode…")
-                    show.rate = detected; changed()
+                    clearShowHistory(); show.rate = detected; changed()
                 }
                 guard detected == show.rate.ltcRate,
                       let number = try? show.rate.frameNumberFromLTC(hours: Int(frame.hours), minutes: Int(frame.minutes), seconds: Int(frame.seconds), frames: Int(frame.frames)) else {
@@ -683,9 +691,10 @@ struct LogEntry: Identifiable {
         reviewRecordingRange(at: frame)
         guard recordingOverlap == nil else { return false }
         let cue = Cue(label: label, frame: frame, target: target)
-        show.cues.append(cue); selectedCue = cue.id
-        if let section = show.cueSections.first(where: { $0.cues.contains(where: { $0.id == cue.id }) }) { collapsedCueSections.remove(section.id) }
-        changed()
+        performShowEdit("Record Cues", groupingKey: recordingUndoID.uuidString) {
+            show.cues.append(cue); selectedCue = cue.id
+            if let section = show.cueSections.first(where: { $0.cues.contains(where: { $0.id == cue.id }) }) { collapsedCueSections.remove(section.id) }
+        }
         log("Recorded \(Timecode(frameNumber: frame, rate: show.rate).description) · \(label)")
         return true
     }
@@ -768,6 +777,7 @@ struct LogEntry: Identifiable {
     func newShow() {
         guard canEditShow else { return }
         guard confirmReplacement() else { return }
+        clearShowHistory(); shiftingSong = nil
         stopInput(); simulation = false; presentation = nil; currentSlideIndex = nil; selectionReady = false
         show = CueShow(); showURL = nil; selectedCue = nil; selectedSongID = nil; pendingSongDeletion = nil; playbackFrame = nil; collapsedCueSections.removeAll(); resetInternalPosition(); changed()
     }
@@ -783,6 +793,7 @@ struct LogEntry: Identifiable {
         guard canEditShow else { return }
         do {
             let loaded = try CueShow.load(from: url)
+            clearShowHistory(); shiftingSong = nil
             stopInput(); simulation = false; presentation = nil; currentSlideIndex = nil; selectionReady = false
             show = loaded; showURL = url; selectedCue = nil; selectedSongID = nil; pendingSongDeletion = nil; playbackFrame = nil; collapsedCueSections.removeAll(); resetInternalPosition(); changed(); dirty = false
             status = "Loaded \(show.name). Start your timecode source to rehearse."
@@ -792,12 +803,14 @@ struct LogEntry: Identifiable {
         guard canDeleteSelection else { return }
         if selectedSongID != nil { requestSongDeletion(); return }
         guard canEditShow, let selectedCue else { return }
-        show.cues.removeAll { $0.id == selectedCue }; self.selectedCue = nil; changed()
+        performShowEdit("Delete Cue") {
+            show.cues.removeAll { $0.id == selectedCue }; self.selectedCue = nil
+        }
     }
     func updateCue(_ updated: Cue) {
         guard canEditShow, let index = show.cues.firstIndex(where: { $0.id == updated.id }) else { return }
         var candidate = show; candidate.cues[index] = updated
-        do { try candidate.validate(); show = candidate; changed() } catch { fail(error) }
+        do { try candidate.validate(); performShowEdit("Edit Cue") { show = candidate } } catch { fail(error) }
     }
     private func resetInternalPosition() {
         internalClock.locate(frame: 0, rate: show.rate)
@@ -806,6 +819,7 @@ struct LogEntry: Identifiable {
     }
     func changeRate(_ rate: FrameRate) {
         guard canChangeRate else { return }
+        clearShowHistory()
         show.rate = rate; engine.reset(); locked = false; clockText = "--:--:--:--"; currentFrame = nil; changed()
         internalClock.locate(frame: 0, rate: rate)
         internalStartText = Timecode(frameNumber: 0, rate: rate).description
@@ -814,6 +828,7 @@ struct LogEntry: Identifiable {
     func loadDemo() {
         guard canEditShow else { return }
         guard confirmReplacement() else { return }
+        clearShowHistory(); shiftingSong = nil
         stopInput(); simulation = true; dryRun = true; recordSource = .both; currentSlideIndex = nil; selectionReady = true
         let uuid = "773A1322-AF64-4A04-B471-71DA0D553489"
         let titles = ["Christmas at CrossPointe", "O come, all ye faithful", "Joyful and triumphant", "O come, let us adore Him"]

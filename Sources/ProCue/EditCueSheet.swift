@@ -25,8 +25,7 @@ extension AppModel {
         candidate.cues[index] = updated
         try candidate.validate()
         guard candidate != show else { return }
-        show = candidate
-        changed()
+        performShowEdit("Edit Cue") { show = candidate }
     }
 }
 

@@ -15,8 +15,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $model.showingManualCue) { ManualCueSheet(model: model) }
         .sheet(item: $model.editingCue) { cue in EditCueSheet(model: model, cue: cue) }
+        .sheet(item: $model.shiftingSong) { request in SongTimecodeSheet(model: model, request: request) }
         .onChange(of: model.canEditShow) { allowed in
-            if !allowed { model.editingCue = nil; model.pendingSongDeletion = nil }
+            if !allowed { model.editingCue = nil; model.shiftingSong = nil; model.pendingSongDeletion = nil }
         }
         .alert("Delete song cues?", isPresented: Binding(get: { model.pendingSongDeletion != nil }, set: { if !$0 { model.pendingSongDeletion = nil } }), presenting: model.pendingSongDeletion) { request in
             Button("Cancel", role: .cancel) { model.pendingSongDeletion = nil }
@@ -25,6 +26,7 @@ struct ContentView: View {
         .disabled(model.updateInProgress)
         .frame(minWidth: model.layout.minimumSize.width, minHeight: model.layout.minimumSize.height)
         .background(WindowPresentation(layout: model.layout, floating: model.alwaysOnTop, preferences: model.windowPreferences))
+        .background(TextUndoObservation(model: model))
         .task {
             // Allow AppKit to attach the window and restore its frame before opening the checklist.
             try? await Task.sleep(nanoseconds: 350_000_000)
@@ -92,6 +94,7 @@ struct ContentView: View {
             Button { model.newShow() } label: { Label("New", systemImage: "doc.badge.plus") }.disabled(!model.canEditShow).help("New Show")
             Button { model.openShow() } label: { Label("Open", systemImage: "folder") }.disabled(!model.canEditShow)
             Button { model.save() } label: { Label(model.dirty ? "Save…" : "Save", systemImage: "square.and.arrow.down") }
+            ShowUndoButtons(model: model)
             Button("Demo") { model.loadDemo() }.disabled(!model.canEditShow).help("Open Rehearsal Demo")
             CheckForUpdatesButton(model: model, updater: model.updater, title: "Updates")
             ModeButtons(model: model)
@@ -149,6 +152,10 @@ struct ContentView: View {
                 Text("\(model.show.cues.count)").font(.system(size: 10, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 3).background(.white.opacity(0.08), in: Capsule())
                 Spacer()
                 AutoFollowListToggle(model: model)
+                if model.selectedSongID != nil {
+                    Button { model.beginShiftingSong() } label: { Label("Shift Timecode…", systemImage: "clock.arrow.2.circlepath") }
+                        .disabled(!model.canShiftSong)
+                }
                 Button { model.showingManualCue = true } label: { Label("Add Cue", systemImage: "plus") }.disabled(!model.canEditShow)
                 Button { model.beginEditingCue() } label: { Label("Edit Cue", systemImage: "pencil") }.disabled(model.selectedCue == nil || !model.canEditShow).help("Edit selected cue")
                 Button {

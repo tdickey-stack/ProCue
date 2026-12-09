@@ -16,7 +16,7 @@ struct SongDeletion {
 
 extension AppModel {
     var canDeleteSelection: Bool {
-        canEditShow && editingCue == nil && !showingManualCue && (selectedSongID.map { id in show.cues.contains { $0.target.presentationID == id } }
+        canEditShow && editingCue == nil && shiftingSong == nil && !showingManualCue && (selectedSongID.map { id in show.cues.contains { $0.target.presentationID == id } }
             ?? selectedCue.map { id in show.cues.contains { $0.id == id } } ?? false)
     }
     func selectSong(_ presentationID: String) {
@@ -41,13 +41,14 @@ extension AppModel {
         }
         let ids = Set(request.cues.map(\.id))
         guard !ids.isEmpty else { return }
-        show.cues.removeAll { ids.contains($0.id) }
-        if selectedSongID == request.presentationID { selectedSongID = nil }
-        if let selectedCue, ids.contains(selectedCue) { self.selectedCue = nil }
-        if let lastFired, ids.contains(lastFired) { self.lastFired = nil }
-        if let editingCue, ids.contains(editingCue.id) { self.editingCue = nil }
-        collapsedCueSections.formIntersection(Set(show.cueSections.map(\.id)))
-        changed()
+        performShowEdit("Delete Song") {
+            show.cues.removeAll { ids.contains($0.id) }
+            if selectedSongID == request.presentationID { selectedSongID = nil }
+            if let selectedCue, ids.contains(selectedCue) { self.selectedCue = nil }
+            if let lastFired, ids.contains(lastFired) { self.lastFired = nil }
+            if let editingCue, ids.contains(editingCue.id) { self.editingCue = nil }
+            collapsedCueSections.formIntersection(Set(show.cueSections.map(\.id)))
+        }
         log("Deleted \(request.cues.count) cues for \(request.name).")
     }
 }
