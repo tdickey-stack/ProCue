@@ -200,7 +200,7 @@ struct ShowView: View {
                 }
             }
             Divider()
-            HStack { Text("Cue list").font(.headline); Spacer(); AutoFollowListToggle(model: model) }
+            HStack { Text("Cue list").font(.headline); Spacer(); CueListSortMenu(model: model); AutoFollowListToggle(model: model) }
             GroupedCueList(model: model)
             Text(model.status).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
         }

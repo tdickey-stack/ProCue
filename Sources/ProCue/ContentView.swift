@@ -148,6 +148,7 @@ struct ContentView: View {
                 Text("Cue list").font(.system(size: 15, weight: .semibold))
                 Text("\(model.show.cues.count)").font(.system(size: 10, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 3).background(.white.opacity(0.08), in: Capsule())
                 Spacer()
+                CueListSortMenu(model: model)
                 AutoFollowListToggle(model: model)
                 if model.selectedSongID != nil {
                     Button { model.beginShiftingSong() } label: { Label("Shift Timecode…", systemImage: "clock.arrow.2.circlepath") }
@@ -156,7 +157,7 @@ struct ContentView: View {
                 Button { model.showingManualCue = true } label: { Label("Add Cue", systemImage: "plus") }.disabled(!model.canEditShow)
                 Button { model.beginEditingCue() } label: { Label("Edit Cue", systemImage: "pencil") }.disabled(model.selectedCue == nil || !model.canEditShow).help("Edit selected cue")
                 Button {
-                    let ids = Set(model.show.cueSections.map(\.id))
+                    let ids = Set(model.cueListSections.map(\.id))
                     model.collapsedCueSections = ids.isSubset(of: model.collapsedCueSections) ? [] : ids
                 } label: { Image(systemName: "list.bullet.indent") }.help("Collapse or expand all songs").disabled(model.show.cues.isEmpty || model.followsCueList)
                 Button { model.deleteSelected() } label: {

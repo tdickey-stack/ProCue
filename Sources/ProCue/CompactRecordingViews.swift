@@ -42,44 +42,52 @@ struct CompactCueList: View {
         if model.mode != .follow, let cue = model.lastRecordedCue { return cue.id.uuidString + "/cue" }
         return model.playbackScrollTarget
     }
+    private var scrollRevision: String { model.cueListScrollRevision.map(\.uuidString).joined() + (scrollTarget ?? "") }
     private func toggle(_ section: CueSection) {
         guard !model.followsCueList else { return }
         if !model.collapsedCueSections.insert(section.id).inserted { model.collapsedCueSections.remove(section.id) }
     }
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    if model.show.cues.isEmpty {
-                        Text("Recorded cues will appear here.\nArm Record, then click slides in ProPresenter.")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                    }
-                    ForEach(model.show.cueSections) { section in
-                        Button { toggle(section) } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: model.sectionIsCollapsed(section) ? "chevron.right" : "chevron.down")
-                                Text(section.name).lineLimit(1).fontWeight(.semibold)
-                                Spacer(minLength: 2)
-                                Text("\(section.cues.count)").foregroundStyle(.secondary)
-                            }.font(.system(size: 10)).padding(7).contentShape(Rectangle())
-                                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
-                        }.buttonStyle(.plain).disabled(model.followsCueList)
-                            .accessibilityLabel("\(model.sectionIsCollapsed(section) ? "Expand" : "Collapse") \(section.name), \(section.cues.count) cues")
-                            .id(section.id.uuidString)
-                        if !model.sectionIsCollapsed(section) {
-                            ForEach(section.cues) { cue in
-                                row(cue).id(cue.id.uuidString + "/cue")
+        VStack(spacing: 4) {
+            HStack {
+                Text("Cue list").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+                CueListSortMenu(model: model)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        if model.show.cues.isEmpty {
+                            Text("Recorded cues will appear here.\nArm Record, then click slides in ProPresenter.")
+                                .font(.system(size: 11)).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                        }
+                        ForEach(model.cueListSections) { section in
+                            Button { toggle(section) } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: model.sectionIsCollapsed(section) ? "chevron.right" : "chevron.down")
+                                    Text(section.name).lineLimit(1).fontWeight(.semibold)
+                                    Spacer(minLength: 2)
+                                    Text("\(section.cues.count)").foregroundStyle(.secondary)
+                                }.font(.system(size: 10)).padding(7).contentShape(Rectangle())
+                                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                            }.buttonStyle(.plain).disabled(model.followsCueList)
+                                .accessibilityLabel("\(model.sectionIsCollapsed(section) ? "Expand" : "Collapse") \(section.name), \(section.cues.count) cues")
+                                .id(section.id.uuidString)
+                            if !model.sectionIsCollapsed(section) {
+                                ForEach(section.cues) { cue in
+                                    row(cue).id(cue.id.uuidString + "/cue")
+                                }
                             }
                         }
                     }
                 }
-            }
-            .task(id: scrollTarget) {
-                guard let target = scrollTarget else { return }
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                proxy.scrollTo(target, anchor: model.mode == .record ? .bottom : .center)
+                .task(id: scrollRevision) {
+                    guard let target = scrollTarget else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(target, anchor: model.mode == .record ? .bottom : .center)
+                }
             }
         }
     }

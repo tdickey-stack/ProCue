@@ -121,11 +121,11 @@ struct PlaylistSelection: Decodable, Equatable, Sendable {
     let item: PresentationIdentity?
     let playlist_item: PlaylistItem?
 }
-public struct PresentationPlaylist: Sendable {
+public struct PresentationPlaylist: Codable, Equatable, Sendable {
     public let id: PresentationIdentity
     public let songs: [PlaylistSong]
 }
-public struct PlaylistSong: Identifiable, Sendable {
+public struct PlaylistSong: Identifiable, Codable, Equatable, Sendable {
     public let reference: PlaylistReference
     public let index: Int
     public let name: String

@@ -47,7 +47,7 @@ extension AppModel {
             if let selectedCue, ids.contains(selectedCue) { self.selectedCue = nil }
             if let lastFired, ids.contains(lastFired) { self.lastFired = nil }
             if let editingCue, ids.contains(editingCue.id) { self.editingCue = nil }
-            collapsedCueSections.formIntersection(Set(show.cueSections.map(\.id)))
+            collapsedCueSections.formIntersection(Set(cueListSections.map(\.id)))
         }
         log("Deleted \(request.cues.count) cues for \(request.name).")
     }

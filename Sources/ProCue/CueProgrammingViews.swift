@@ -38,7 +38,7 @@ extension AppModel {
         let candidate = try show.addingManualCue(label: title, timecode: timecode, target: target)
         performShowEdit("Add Cue") {
             show = candidate; selectedCue = candidate.cues.last?.id
-            if let section = show.cueSections.first(where: { $0.cues.contains(where: { $0.id == selectedCue }) }) {
+            if let section = cueListSections.first(where: { $0.cues.contains(where: { $0.id == selectedCue }) }) {
                 collapsedCueSections.remove(section.id)
             }
         }
@@ -188,7 +188,8 @@ struct GroupedCueList: View {
     @ObservedObject var model: AppModel
     var editing = false
     @FocusState private var listFocused: Bool
-    private var sections: [CueSection] { model.show.cueSections }
+    private var sections: [CueSection] { model.cueListSections }
+    private var scrollRevision: String { model.cueListScrollRevision.map(\.uuidString).joined() + (model.playbackScrollTarget ?? "") }
     private func toggleSection(_ section: CueSection) {
         guard !model.followsCueList else { return }
         if !model.collapsedCueSections.insert(section.id).inserted { model.collapsedCueSections.remove(section.id) }
@@ -254,7 +255,7 @@ struct GroupedCueList: View {
             .focusable(editing)
             .focused($listFocused)
             .onDeleteCommand { if editing { model.deleteSelected() } }
-            .task(id: model.playbackScrollTarget) {
+            .task(id: scrollRevision) {
                 guard let target = model.playbackScrollTarget else { return }
                 // Let SwiftUI insert the newly expanded rows before positioning them.
                 await Task.yield()

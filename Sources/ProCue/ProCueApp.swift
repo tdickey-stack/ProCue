@@ -62,6 +62,7 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
                 Toggle("Show Settings", isOn: $model.settingsVisible)
                 Toggle("Lock Show", isOn: Binding(get: { model.showLocked }, set: model.setShowLocked))
                 Toggle("Auto Follow Cue List", isOn: $model.autoFollowCueList)
+                Menu("Cue List Order") { CueListSortOptions(model: model) }
                 Divider()
                 Toggle("Always on Top", isOn: $model.alwaysOnTop)
             }

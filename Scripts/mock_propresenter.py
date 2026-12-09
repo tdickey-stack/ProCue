@@ -214,12 +214,18 @@ class ManualPlaylistHandler(ArrangementHandler):
     triggers = []
     second_removed = False
     second_changed = False
+    reverse_order = False
+    playlist_unavailable = False
     second_item_id = "55555555-5555-4555-8555-555555555555"
 
     def do_GET(self):
         cls = type(self)
         if self.path == "/fixture/reset":
-            cls.second_removed = False; cls.second_changed = False
+            cls.second_removed = False; cls.second_changed = False; cls.reverse_order = False; cls.playlist_unavailable = False
+        elif self.path == "/fixture/reverse-playlist":
+            cls.reverse_order = True; self.send_json({}); return
+        elif self.path == "/fixture/playlist-unavailable":
+            cls.playlist_unavailable = True; self.send_json({}); return
         elif self.path == "/fixture/remove-second":
             cls.second_removed = True; self.send_json({}); return
         elif self.path == "/fixture/change-second-arrangement":
@@ -227,6 +233,7 @@ class ManualPlaylistHandler(ArrangementHandler):
         if self.path == f"/v1/presentation/{RecordingHandler.second['id']['uuid']}":
             self.send_json({"presentation": RecordingHandler.second}); return
         if self.path == f"/v1/playlist/{PLAYLIST_ID}":
+            if cls.playlist_unavailable: self.send_json({}, 503); return
             def item(uuid, name, index, kind, info=None, destination="presentation"):
                 return {"id": {"uuid": uuid, "name": name, "index": index}, "type": kind,
                         "presentation_info": info, "destination": destination}
@@ -240,6 +247,7 @@ class ManualPlaylistHandler(ArrangementHandler):
                       item("placeholder", "Not linked", 4, "placeholder"),
                       item("77777777-7777-4777-8777-777777777777", "Announcements", 5, "presentation", second_info, "announcements"),
                       item("media", "Video", 6, "media")]
+            if cls.reverse_order: items.reverse()
             self.send_json({"id": {"uuid": PLAYLIST_ID, "name": "Rehearsal playlist"}, "items": items}); return
         super().do_GET()
 

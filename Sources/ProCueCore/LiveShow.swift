@@ -10,8 +10,8 @@ extension CueShow {
 
     /// A section ends after its last enabled cue. The current cue remains visible
     /// in its collapsed heading; the next section opens as it comes up.
-    public func expandedSections(at frame: Int) -> Set<UUID> {
-        let sections = cueSections
+    public func expandedSections(at frame: Int, sections: [CueSection]? = nil) -> Set<UUID> {
+        let sections = sections ?? cueSections
         let current = cueAtOrBefore(frame: frame), next = cueAfter(frame: frame)
         var result = Set<UUID>()
         if let current, let section = sections.first(where: { $0.cues.contains(where: { $0.id == current.id }) }),

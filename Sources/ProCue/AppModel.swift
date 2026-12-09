@@ -47,6 +47,14 @@ struct LogEntry: Identifiable {
     @Published var currentSlideIndex: Int?
     @Published var selectionReady = false
     let windowPreferences: WindowPreferences
+    let cueListPreferences: CueListPreferences
+    @Published var cueListSort: CueListSort = .playlist {
+        didSet { cueListPreferences.sort = cueListSort }
+    }
+    @Published private(set) var cueListPlaylist: PresentationPlaylist?
+    @Published private(set) var refreshingCueListPlaylist = false
+    @Published private(set) var cueListPlaylistIsCurrent = false
+    @Published private(set) var cueListPlaylistError: String?
     @Published var layout: DisplayLayout = .workspace {
         didSet { windowPreferences.layout = layout }
     }
@@ -122,6 +130,9 @@ struct LogEntry: Identifiable {
     private var selectionTask: Task<Void, Never>?
     private var selectionFailure: String?
     private var healthTask: Task<Void, Never>?
+    private var playlistPollTask: Task<Void, Never>?
+    private var playlistRefreshTask: Task<Void, Never>?
+    private var playlistReadID = UUID()
     private var outputTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
     private var sessionID = UUID()
@@ -152,6 +163,9 @@ struct LogEntry: Identifiable {
         let support = recoveryDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ProCue", isDirectory: true)
         recoveryURL = support.appendingPathComponent("Recovery.procue")
         windowPreferences = WindowPreferences(defaults: preferences)
+        cueListPreferences = CueListPreferences(defaults: preferences)
+        cueListSort = cueListPreferences.sort
+        cueListPlaylist = cueListPreferences.playlist
         layout = windowPreferences.layout
         settingsVisible = windowPreferences.settingsVisible
         compactCueListVisible = windowPreferences.compactCueListVisible
@@ -181,6 +195,16 @@ struct LogEntry: Identifiable {
     }
     var isArmed: Bool { mode != .idle }
     var sortedCues: [Cue] { show.sortedCues }
+    var cueListSections: [CueSection] { show.displaySections(sort: cueListSort, playlist: cueListPlaylist) }
+    // Include the section order so switching sort repositions the same active cue.
+    var cueListScrollRevision: [UUID] { cueListSections.map(\.id) }
+    var cueListPlaylistStatus: String {
+        if refreshingCueListPlaylist { return "Reading ProPresenter playlist…" }
+        if cueListPlaylist == nil { return "Using timecode order until a playlist is loaded." }
+        if !connected || simulation { return "Using saved playlist order · offline" }
+        if cueListPlaylistError != nil { return "Using saved order · playlist refresh unavailable" }
+        return cueListPlaylistIsCurrent ? "Updates while stopped · Refresh anytime" : "Using saved playlist order"
+    }
     var lastRecordedCue: Cue? { show.cues.first { $0.id == recordingReceipt?.cueID } }
     var recordingAwaitingVerification: Bool { mode == .record && !bufferedRecording.isEmpty && !locked }
     func clearRecordingFeedback() { recordingReceipt = nil }
@@ -191,12 +215,12 @@ struct LogEntry: Identifiable {
     var followsCueList: Bool { autoFollowCueList && mode == .follow }
     func resetCueIndicators() { lastFired = nil; playbackFrame = nil }
     func sectionIsCollapsed(_ section: CueSection) -> Bool {
-        if followsCueList, let playbackFrame { return !show.expandedSections(at: playbackFrame).contains(section.id) }
+        if followsCueList, let playbackFrame { return !show.expandedSections(at: playbackFrame, sections: cueListSections).contains(section.id) }
         return collapsedCueSections.contains(section.id)
     }
     var playbackScrollTarget: String? {
         guard followsCueList, let cue = activeCue ?? nextCue,
-              let section = show.cueSections.first(where: { $0.cues.contains(where: { $0.id == cue.id }) }) else { return nil }
+              let section = cueListSections.first(where: { $0.cues.contains(where: { $0.id == cue.id }) }) else { return nil }
         return sectionIsCollapsed(section) ? section.id.uuidString : cue.id.uuidString + "/cue"
     }
     var waitingForTimecode: Bool { isArmed && !locked }
@@ -709,6 +733,16 @@ struct LogEntry: Identifiable {
                 UserDefaults.standard.set(port, forKey: "apiPort")
                 log("Connected to \(version) at 127.0.0.1:\(port).")
                 startObservation(newClient, token: token)
+                refreshCueListPlaylist()
+                playlistPollTask = Task { [weak self] in
+                    while !Task.isCancelled {
+                        do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+                        guard let self, token == self.sessionID else { return }
+                        // Keep the visual order steady during a take/performance.
+                        // Operators can explicitly refresh in any transport mode.
+                        if !self.isArmed { self.refreshCueListPlaylist() }
+                    }
+                }
                 selectionTask = Task { [weak self] in
                     while !Task.isCancelled {
                         guard let self, token == self.sessionID else { return }
@@ -751,9 +785,33 @@ struct LogEntry: Identifiable {
     func manualCuePlaylist() async throws -> PresentationPlaylist {
         guard connected, let client, !simulation else { throw ProCueError.api("Connect ProPresenter to browse the selected playlist.") }
         let session = sessionID
+        let request = UUID(); playlistReadID = request
         let value = try await client.focusedPlaylist()
         guard !Task.isCancelled, session == sessionID else { throw CancellationError() }
+        if request == playlistReadID {
+            if cueListPlaylist != value {
+                cueListPlaylist = value
+                cueListPreferences.playlist = value
+            }
+            cueListPlaylistIsCurrent = true; cueListPlaylistError = nil
+        }
         return value
+    }
+    func refreshCueListPlaylist() {
+        guard connected, !simulation, !refreshingCueListPlaylist else { return }
+        refreshingCueListPlaylist = true
+        let session = sessionID
+        playlistRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if session == self.sessionID { self.refreshingCueListPlaylist = false; self.playlistRefreshTask = nil } }
+            do { _ = try await self.manualCuePlaylist() }
+            catch {
+                guard !Task.isCancelled, session == self.sessionID else { return }
+                if self.cueListPlaylistError != error.localizedDescription { self.log("Playlist order: \(error.localizedDescription)") }
+                self.cueListPlaylistError = error.localizedDescription
+                self.cueListPlaylistIsCurrent = false
+            }
+        }
     }
     func manualCuePresentation(for target: SlideTarget) async throws -> Presentation {
         guard connected, let client, !simulation else { throw ProCueError.api("Connect ProPresenter to load this song's slides.") }
@@ -768,6 +826,9 @@ struct LogEntry: Identifiable {
     func disconnect() {
         if isArmed { stop("ProPresenter disconnected. Reconnect, then arm again.") }
         sessionID = UUID(); streamTask?.cancel(); healthTask?.cancel(); selectionTask?.cancel()
+        playlistPollTask?.cancel(); playlistPollTask = nil
+        playlistRefreshTask?.cancel(); playlistRefreshTask = nil
+        refreshingCueListPlaylist = false; cueListPlaylistIsCurrent = false; cueListPlaylistError = nil
         selectionTask = nil; selectionReady = false
         streamTask = nil; healthTask = nil; client?.close(); client = nil
         connected = false; connecting = false; streamReady = false; lastPosition = nil
@@ -962,7 +1023,7 @@ struct LogEntry: Identifiable {
         performShowEdit(recordingTakeKind.undoName, groupingKey: recordingUndoID.uuidString) {
             removeReplacedCues(removed)
             show.cues.append(cue); selectedCue = cue.id
-            if let section = show.cueSections.first(where: { $0.cues.contains(where: { $0.id == cue.id }) }) { collapsedCueSections.remove(section.id) }
+            if let section = cueListSections.first(where: { $0.cues.contains(where: { $0.id == cue.id }) }) { collapsedCueSections.remove(section.id) }
         }
         recordingTake?.markCapture()
         recordingReceipt = RecordingReceipt(cueID: cue.id, count: (recordingReceipt?.count ?? 0) + 1, capturedAt: Date())
@@ -988,7 +1049,7 @@ struct LogEntry: Identifiable {
         show.cues.removeAll { ids.contains($0.id) }
         if let selectedCue, ids.contains(selectedCue) { self.selectedCue = nil }
         if let lastFired, ids.contains(lastFired) { self.lastFired = nil }
-        collapsedCueSections.formIntersection(Set(show.cueSections.map(\.id)))
+        collapsedCueSections.formIntersection(Set(cueListSections.map(\.id)))
     }
     private func enqueue(_ cue: Cue, at timestamp: TimeInterval) {
         guard !manualTakeoverActive else { return }
