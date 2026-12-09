@@ -9,7 +9,7 @@ name="ProCue-$version-macOS-Universal"
 test -z "$(git status --porcelain)" || { echo "Commit source changes before publishing." >&2; exit 1; }
 test -f "$stage/appcast.xml" || { echo "Run Scripts/prepare-release.sh first." >&2; exit 1; }
 (cd "$stage" && shasum -a 256 -c SHA256SUMS)
-Vendor/Sparkle/bin/sign_update --account tv.crosspointe.ProCue --verify "$stage/appcast.xml"
+CLANG_MODULE_CACHE_PATH="$PWD/.build/module-cache" swift Scripts/verify-update.swift "$stage/appcast.xml"
 git fetch origin main
 test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" || { echo "Push this exact source revision to main first." >&2; exit 1; }
 # A draft keeps incomplete asset uploads out of the stable update feed.

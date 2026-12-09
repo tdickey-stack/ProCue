@@ -8,6 +8,7 @@ The app reads `https://github.com/tdickey-stack/ProCue/releases/latest/download/
 
 - Install the Swift toolchain / Apple Command Line Tools, Python 3, and GitHub CLI. Authenticate `gh` to an account with access to this repository.
 - Sparkle 2.10.1 is vendored; no runtime downloads or package resolution are needed to build the app. The first DMG build installs the three pinned packaging dependencies into `.build/dmg-tools`.
+- The DMG wrapper keeps compatibility with Apple's Python 3.9 and applies dmgbuild 1.6.7's Finder background fix by removing the redundant `pBBk` record. Preview the finished installer on macOS when changing its layout.
 - The private Ed25519 update key lives in the login Keychain under account **tv.crosspointe.ProCue**, created with `Vendor/Sparkle/bin/generate_keys --account tv.crosspointe.ProCue`. The public key is in `Resources/Info.plist`.
 - **Keep a secure backup of that Keychain/signing key.** Never commit or upload the private key. On another release Mac, securely transfer/import it using Sparkle's documented `generate_keys -x` / `-f` options. Do not create a replacement key for existing users: without Developer ID signing, losing this key requires a new manual installation.
 - No Apple Developer ID certificate is configured yet. The current build uses ad-hoc app signing, preserves Sparkle's vendor-signed helpers, and signs update archives/feeds with Ed25519. Before broad distribution, add Developer ID signing and notarization; a DMG alone does not satisfy Gatekeeper.

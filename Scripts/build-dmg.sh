@@ -9,7 +9,7 @@ if [ ! -x .build/dmg-tools/bin/dmgbuild ]; then
 fi
 mkdir -p build
 image="$PWD/build/ProCue-$version-macOS-Universal.dmg"
-.build/dmg-tools/bin/dmgbuild -s Scripts/dmg-settings.py -D "app=$bundle" ProCue "$image"
+.build/dmg-tools/bin/python Scripts/build-dmg.py "$bundle" "$image"
 hdiutil verify "$image"
 pushd build >/dev/null
 shasum -a 256 "ProCue-$version-macOS-Universal.dmg" > "ProCue-$version-macOS-Universal.dmg.sha256"

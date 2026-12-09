@@ -22,7 +22,7 @@ Vendor/Sparkle/bin/generate_appcast --account "$account" --maximum-deltas 0 --em
     --download-url-prefix "https://github.com/tdickey-stack/ProCue/releases/download/v$version/" \
     --link "https://github.com/tdickey-stack/ProCue/releases/tag/v$version" "$feed_stage"
 cp "$feed_stage/appcast.xml" "$stage/appcast.xml"
-Vendor/Sparkle/bin/sign_update --account "$account" --verify "$stage/appcast.xml"
+CLANG_MODULE_CACHE_PATH="$PWD/.build/module-cache" swift Scripts/verify-update.swift "$stage/appcast.xml"
 pushd "$stage" >/dev/null
 shasum -a 256 "$name.dmg" "$name.zip" appcast.xml > SHA256SUMS
 popd >/dev/null
