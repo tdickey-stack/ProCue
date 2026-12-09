@@ -4,9 +4,9 @@ Native macOS cue recording and playback against external SMPTE LTC or an interna
 
 ## Run
 
-Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.6.1 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
+Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.6.2 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
 
-Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.6.1-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
+Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.6.2-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
 
 For a first look, choose **Help → Open Rehearsal Demo**, **Start Clock**, then **Follow Timecode**. The demo uses simulated timecode and forcibly disables live commands. It does not test audio decoding or Dante routing.
 
@@ -77,7 +77,7 @@ The queue drains every 8 ms on the main run loop; the display refreshes at up to
 
 - External input requires about two seconds to verify its rate, followed by three advancing frames to establish lock. Allow at least three seconds of external pre-roll. Internal timecode needs three advancing frames. Arm before or after lock; recording/following begins only once advancing timecode is verified.
 - Follow chases the cue in effect at the current position: on arming or reacquisition, it sends only the latest enabled cue at or before the locked timecode. It then executes future crossings normally, in cue-list order, crossing at most three frame counts per update.
-- Stop/Escape cancels unsent commands and disarms. **Take Over** (⌘⇧Esc) also latches automation off, disables Always on Top, and brings the running ProPresenter app forward. Enable ProCue, then explicitly arm again to resume. A command already delivered to ProPresenter cannot be recalled.
+- Stop/Escape cancels unsent commands and disarms. **Take Over** (⌘⇧Esc) also latches automation off, disables Always on Top, and brings the running ProPresenter app forward. Click **Enable ProCue** to automatically arm Follow and chase the current timecode, or wait armed until LTC returns. Missing input, connection, or enabled cues produces an explanation and keeps manual control active. A command already delivered to ProPresenter cannot be recalled.
 - Loss/frozen timecode for 250 ms, reverse motion, a jump beyond three frames, midnight wrap, or a mismatched rate suspends execution while keeping Record/Follow armed. Fresh, matching forward timecode resumes it after lock. No cues are sent while waiting. Stale processing or input failure still disarms the transport.
 - Reacquisition never sends a backlog of missed cues. A backward seek restores the latest cue at the new position and allows subsequent cues to play again. For example, returning at 01:18:15:05 restores the cue at 01:17:55:00, then plays the next cue at 01:18:16:00. A restored cue can retrigger its media or transitions in ProPresenter; ProCue restores a slide, not elapsed media playback.
 - A failed or late command stops the queue; triggers are never retried automatically.
@@ -105,8 +105,14 @@ Run `Scripts/test.sh` for the automated checks; keep the actual Dante/Playback r
 
 ProCue follows the presentation and arrangement selected in ProPresenter, including repeated groups in playlist-specific arrangements. New cues retain the playlist item and arrangement IDs. Large Back/Next buttons (⌘← / ⌘→) navigate enabled slides without wrapping. The header offers Edit and Show mode buttons. Show opens the expanded layout, with Compact/Expand and an Always on Top pin. The gear toggles the settings panel in Edit mode. Compact Show opens at 400 × 250 points and can shrink to 360 × 230, keeping timecode, countdown, output mode, and Take Over together.
 
+ProCue remembers the last layout, each layout’s window size and position, the settings sidebar, and Always on Top. Reopening—including after an update—restores Compact Show where you left it. If a monitor is disconnected, the window moves onto an available screen.
+
+The startup checklist opens each launch with direct **Connect** and **Start LTC Input** actions. The **Setup** button stays available in every layout and shows how many connections are ready. An enabled input is ready to arm while waiting for LTC; live timecode does not have to be playing yet. Internal Clock needs no audio input. Check the output banner, close the checklist, then arm Record or Follow.
+
 Dry Run gives the Edit transport panel and both Show layouts an orange background with a prominent **DRY RUN · NO OUTPUT** banner. **Go Live** is beside the timecode display in every layout; **Enable Dry Run** switches back. Stop Record/Follow before changing output mode. The demo always stays in Dry Run, and each launch starts in Dry Run.
 
 Version 2 show files retain arrangement context. Version 1 files remain readable, but their existing cues cannot infer which arrangement was intended; re-record old non-Master cues. The installed ProPresenter 22 API's playlist slide endpoint is required for playlist-aware triggering; older ProPresenter versions must be checked against their local API documentation.
 
 Manual cues use **Add Cue**: choose an existing/loaded presentation, slide number, and timecode, with an optional label. No slide is triggered by adding a cue. Cue lists have collapsible presentation/song sections; recurring songs get separate chronological sections. Both recording is the default and filters matching ProCue command echoes. Selection changes can move recording to the next song without re-arming.
+
+Select a cue and click **Edit Cue** (or **Command-E**) to open its modal editor. Change timecode, slide number, label, or enabled state, then **Save Changes**. **Cancel** discards the draft. Editing is unavailable while the show is locked or Record/Follow is armed.

@@ -14,9 +14,17 @@ struct ContentView: View {
             else { ShowView(model: model) }
         }
         .sheet(isPresented: $model.showingManualCue) { ManualCueSheet(model: model) }
+        .sheet(item: $model.editingCue) { cue in EditCueSheet(model: model, cue: cue) }
+        .onChange(of: model.canEditShow) { allowed in if !allowed { model.editingCue = nil } }
         .disabled(model.updateInProgress)
         .frame(minWidth: model.layout.minimumSize.width, minHeight: model.layout.minimumSize.height)
-        .background(WindowPresentation(layout: model.layout, floating: model.alwaysOnTop))
+        .background(WindowPresentation(layout: model.layout, floating: model.alwaysOnTop, preferences: model.windowPreferences))
+        .task {
+            // Allow AppKit to attach the window and restore its frame before opening the checklist.
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            model.presentStartupSetup()
+        }
         .alert("ProCue", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK", role: .cancel) { model.errorMessage = nil }
         } message: { Text(model.errorMessage ?? "") }
@@ -93,6 +101,7 @@ struct ContentView: View {
             OutputModeControl(model: model)
             HStack {
                 badge(model.timecodeHeading, color: model.usesInternalClock ? .orange : accent)
+                SetupButton(model: model)
                 Spacer()
                 Circle().fill(model.locked ? mint : .orange).frame(width: 6, height: 6)
                 Text(model.timecodeState)
@@ -135,7 +144,7 @@ struct ContentView: View {
                 Spacer()
                 AutoFollowListToggle(model: model)
                 Button { model.showingManualCue = true } label: { Label("Add Cue", systemImage: "plus") }.disabled(!model.canEditShow)
-                Button { model.settingsVisible = true } label: { Image(systemName: "pencil") }.disabled(model.selectedCue == nil || !model.canEditShow).help("Edit selected cue")
+                Button { model.beginEditingCue() } label: { Label("Edit Cue", systemImage: "pencil") }.disabled(model.selectedCue == nil || !model.canEditShow).help("Edit selected cue")
                 Button {
                     let ids = Set(model.show.cueSections.map(\.id))
                     model.collapsedCueSections = ids.isSubset(of: model.collapsedCueSections) ? [] : ids
@@ -294,10 +303,6 @@ struct ContentView: View {
                     }.disabled(!model.canEditShow)
                     Text("Negative = earlier · Positive = later").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
-                if let cue = model.show.cues.first(where: { $0.id == model.selectedCue }) {
-                    Divider()
-                    CueEditor(cue: cue, rate: model.show.rate, commit: model.updateCue).id(cue.id).disabled(!model.canEditShow)
-                }
             }.padding(20)
         }.background(panel.opacity(0.35))
     }
@@ -315,33 +320,5 @@ struct ContentView: View {
     }
     private func sectionLabel(_ number: String, _ title: String) -> some View {
         HStack(spacing: 9) { Text(number).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(accent); Text(title).font(.system(size: 13, weight: .semibold)) }
-    }
-}
-
-private struct CueEditor: View {
-    let cue: Cue
-    let rate: FrameRate
-    let commit: (Cue) -> Void
-    @State private var label = ""
-    @State private var time = ""
-    @State private var slide = 1
-    @State private var enabled = true
-    @State private var error: String?
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Selected cue").font(.system(size: 13, weight: .semibold))
-            TextField("Label", text: $label).textFieldStyle(.roundedBorder)
-            TextField("HH:MM:SS:FF", text: $time).font(.system(size: 12, design: .monospaced)).textFieldStyle(.roundedBorder)
-            HStack { Text("Slide").font(.system(size: 11)); TextField("Slide", value: $slide, format: .number).textFieldStyle(.roundedBorder); Toggle("Enabled", isOn: $enabled) }
-            if let error { Text(error).font(.system(size: 10)).foregroundStyle(.red) }
-            Button("Apply Changes") {
-                do {
-                    let tc = try Timecode(time, rate: rate)
-                    guard slide > 0 else { error = "Slide numbers start at 1."; return }
-                    var edited = cue; edited.label = label; edited.frame = tc.frameNumber; edited.target.slideIndex = slide - 1; edited.enabled = enabled
-                    commit(edited); error = nil
-                } catch { self.error = error.localizedDescription }
-            }
-        }.onAppear { label = cue.label; time = Timecode(frameNumber: cue.frame, rate: rate).description; slide = cue.target.slideIndex + 1; enabled = cue.enabled }
     }
 }

@@ -21,47 +21,6 @@ enum DisplayLayout: String, CaseIterable, Identifiable {
     }
 }
 
-/// Applies to this window only; switching layouts leaves audio, transport, and the show model intact.
-struct WindowPresentation: NSViewRepresentable {
-    let layout: DisplayLayout
-    let floating: Bool
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ view: NSView, context: Context) {
-        let coordinator = context.coordinator
-        DispatchQueue.main.async { [weak view] in
-            guard let window = view?.window else { return }
-            if coordinator.floating != floating {
-                window.level = floating ? .floating : .normal
-                window.collectionBehavior = floating ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.managed, .fullScreenPrimary]
-                coordinator.floating = floating
-            }
-            guard coordinator.layout != layout else { return }
-            if coordinator.layout == .workspace { coordinator.workspaceFrame = window.frame }
-            let previousTop = window.frame.maxY
-            window.contentMinSize = layout.minimumSize
-            if layout == .workspace, let frame = coordinator.workspaceFrame {
-                window.setFrame(frame, display: true)
-            } else {
-                window.setContentSize(layout.initialSize)
-                var frame = window.frame
-                frame.origin.y = previousTop - frame.height
-                if let screen = window.screen?.visibleFrame {
-                    frame.origin.x = max(screen.minX, min(frame.origin.x, screen.maxX - frame.width))
-                    frame.origin.y = max(screen.minY, min(frame.origin.y, screen.maxY - frame.height))
-                }
-                window.setFrame(frame, display: true)
-            }
-            coordinator.layout = layout
-        }
-    }
-    final class Coordinator {
-        var layout: DisplayLayout?
-        var floating: Bool?
-        var workspaceFrame: NSRect?
-    }
-}
-
 struct ModeButtons: View {
     @ObservedObject var model: AppModel
     var compact = false
@@ -76,6 +35,7 @@ struct ModeButtons: View {
     private func modeLabel(_ title: String, icon: String, selected: Bool) -> some View {
         Label(title, systemImage: icon)
             .font(.system(size: compact ? 11 : 13, weight: .semibold))
+            .fixedSize()
             .padding(.horizontal, compact ? 9 : 12).padding(.vertical, compact ? 5 : 7)
             .foregroundStyle(selected ? Color.white : Color.secondary)
             .background(selected ? Color(red: 0.38, green: 0.29, blue: 0.72) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
@@ -123,6 +83,7 @@ struct ShowView: View {
             ModeButtons(model: model, compact: compact)
             ShowLockButton(model: model)
             Spacer()
+            if !compact { SetupButton(model: model) }
             Button { model.layout = compact ? .expanded : .compact } label: {
                 Label(compact ? "Expand" : "Compact", systemImage: compact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
                     .font(.system(size: compact ? 11 : 13))
@@ -146,7 +107,8 @@ struct ShowView: View {
                 .fontWeight(.bold).lineLimit(1)
             Spacer(minLength: 4)
             Text(model.show.rate.title)
-            Circle().fill(model.connected || model.simulation ? .mint : .orange).frame(width: 5, height: 5)
+            if compact { SetupButton(model: model, compact: true).buttonStyle(.plain) }
+            else { Circle().fill(model.connected || model.simulation ? .mint : .orange).frame(width: 5, height: 5) }
         }.font(.system(size: compact ? 9 : 10)).help(model.status)
     }
     private var compactBody: some View {
@@ -161,6 +123,7 @@ struct ShowView: View {
                 Spacer(minLength: 0)
                 if model.manualTakeoverActive {
                     Button("Enable ProCue") { model.enableAutomation() }
+                        .disabled(model.operationBlocked).help("Resume Follow automatically at the current timecode")
                 } else if model.recordingOverlap != nil {
                     Button("Review Overlap") { model.layout = .expanded }.tint(.orange)
                 }

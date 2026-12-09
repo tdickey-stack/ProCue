@@ -31,6 +31,7 @@ struct LogEntry: Identifiable {
     @Published var channel = UserDefaults.standard.integer(forKey: "audioChannel")
     @Published var port = UserDefaults.standard.string(forKey: "apiPort") ?? ""
     @Published var inputRunning = false
+    @Published private(set) var inputStarting = false
     @Published var peak: Float = 0
     @Published var sampleRate: Double = 0
     @Published var clockText = "--:--:--:--"
@@ -45,9 +46,17 @@ struct LogEntry: Identifiable {
     @Published var presentation: Presentation?
     @Published var currentSlideIndex: Int?
     @Published var selectionReady = false
-    @Published var layout: DisplayLayout = .workspace
-    @Published var settingsVisible = true
+    let windowPreferences: WindowPreferences
+    @Published var layout: DisplayLayout = .workspace {
+        didSet { windowPreferences.layout = layout }
+    }
+    @Published var settingsVisible = true {
+        didSet { windowPreferences.settingsVisible = settingsVisible }
+    }
+    @Published var showingSetup = false
+    private var presentedStartupSetup = false
     @Published var showingManualCue = false
+    @Published var editingCue: Cue?
     @Published var collapsedCueSections = Set<UUID>()
     @Published var autoFollowCueList = true
     @Published private(set) var playbackFrame: Int?
@@ -113,9 +122,12 @@ struct LogEntry: Identifiable {
     private var activity: NSObjectProtocol?
     private let recoveryURL: URL
 
-    init(recoveryDirectory: URL? = nil) {
+    init(recoveryDirectory: URL? = nil, preferences: UserDefaults = .standard) {
         let support = recoveryDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ProCue", isDirectory: true)
         recoveryURL = support.appendingPathComponent("Recovery.procue")
+        windowPreferences = WindowPreferences(defaults: preferences)
+        layout = windowPreferences.layout
+        settingsVisible = windowPreferences.settingsVisible
         do { try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true) }
         catch { errorMessage = "Cannot create the autosave folder: \(error.localizedDescription)"; persistenceError = true }
         if FileManager.default.fileExists(atPath: recoveryURL.path) {
@@ -132,6 +144,14 @@ struct LogEntry: Identifiable {
         }
     }
     var selectedDevice: AudioInputDevice? { devices.first { $0.uid == deviceUID } }
+    var setupConnectionReady: Bool { connected || simulation }
+    var setupTimecodeReady: Bool { usesInternalClock || inputRunning }
+    var setupStepsReady: Int { (setupConnectionReady ? 1 : 0) + (setupTimecodeReady ? 1 : 0) }
+    func presentStartupSetup() {
+        guard !presentedStartupSetup else { return }
+        presentedStartupSetup = true
+        showingSetup = true
+    }
     var isArmed: Bool { mode != .idle }
     var sortedCues: [Cue] { show.sortedCues }
     var nextCue: Cue? { show.cueAfter(frame: currentFrame ?? playbackFrame ?? -1) }
@@ -239,8 +259,9 @@ struct LogEntry: Identifiable {
     }
     func startInput() {
         guard timecodeSource == .externalLTC, !inputRunning, !simulation, !operationBlocked else { return }
-        busy = true
+        busy = true; inputStarting = true
         Task {
+            defer { inputStarting = false }
             let allowed: Bool
             switch AVCaptureDevice.authorizationStatus(for: .audio) {
             case .authorized: allowed = true
@@ -325,7 +346,7 @@ struct LogEntry: Identifiable {
         guard !updateInProgress else { return }
         if enabled && mode == .record { stop("Recording stopped. Show locked.") }
         showLocked = enabled
-        if enabled { showingManualCue = false }
+        if enabled { showingManualCue = false; editingCue = nil }
         log(enabled ? "Show locked. Cue editing and recording are disabled." : "Show unlocked.")
     }
     func renameShow(_ name: String) {
@@ -340,7 +361,7 @@ struct LogEntry: Identifiable {
     func manualTakeover(bringProPresenterForward: Bool = true) {
         manualTakeoverActive = true
         stop("Manual takeover. ProCue automation stopped.")
-        alwaysOnTop = false; showingManualCue = false
+        alwaysOnTop = false; showingManualCue = false; showingSetup = false; editingCue = nil
         guard bringProPresenterForward else { return }
         // Drop the floating level immediately, before activating ProPresenter.
         for window in NSApp?.windows ?? [] { window.level = .normal }
@@ -349,9 +370,21 @@ struct LogEntry: Identifiable {
         }
     }
     func enableAutomation() {
-        guard !updateInProgress else { return }
+        guard manualTakeoverActive, !operationBlocked else { return }
         manualTakeoverActive = false
-        stop("ProCue enabled. Arm Record or Follow when ready.")
+        guard canFollow else {
+            manualTakeoverActive = true
+            let reason: String
+            if !sourceReadyToArm { reason = "Start LTC Input in Setup, then click Enable ProCue again. LTC does not need to be playing yet." }
+            else if !show.cues.contains(where: \.enabled) { reason = "This show has no enabled cues to follow." }
+            else { reason = "Connect ProPresenter in Setup, then click Enable ProCue again." }
+            status = "Manual control remains active. \(reason)"
+            errorMessage = "Could not resume Follow. \(reason)"
+            log(status)
+            return
+        }
+        stop("ProCue enabled. Arming Follow…")
+        arm(.follow)
     }
     private func reviewRecordingRange(at frame: Int) {
         guard engine.mode == .record, recordingOverlap == nil else { return }
@@ -380,7 +413,7 @@ struct LogEntry: Identifiable {
         if wasLocked && !engine.locked { cancelPendingOutput() }
     }
     private var transportStatus: String {
-        if manualTakeoverActive { return "Manual takeover active. ProCue sends no cues. Enable ProCue when ready to arm again." }
+        if manualTakeoverActive { return "Manual takeover active. ProCue sends no cues. Enable ProCue to resume Follow automatically." }
         if recordingOverlap != nil { return "Recording paused: review the existing cue range before adding another take." }
         if engine.mode != .idle && !engine.locked {
             return "\(engine.mode == .record ? "Record" : "Follow") armed · \(engine.stopReason ?? "Waiting for timecode.")"

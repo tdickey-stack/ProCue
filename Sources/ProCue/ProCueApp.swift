@@ -30,7 +30,7 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
                 .preferredColorScheme(.dark)
                 .onAppear { delegate.model = model; _ = model.updater }
         }
-        .defaultSize(width: 1320, height: 900)
+        .defaultSize(width: model.layout.initialSize.width, height: model.layout.initialSize.height)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .appInfo) {
@@ -45,6 +45,7 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
                 Button("Save Show As…") { model.save(as: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
                 Divider()
                 Button("Add Manual Cue…") { model.showingManualCue = true }.keyboardShortcut("a", modifiers: [.command, .shift]).disabled(!model.canEditShow)
+                Button("Edit Selected Cue…") { model.beginEditingCue() }.keyboardShortcut("e").disabled(model.selectedCue == nil || !model.canEditShow)
             }
             CommandMenu("Display") {
                 Button("Edit Mode") { model.layout = .workspace }.keyboardShortcut("1")
@@ -69,6 +70,7 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
                 Button("Stop All Cues") { model.stop() }.keyboardShortcut(.escape, modifiers: [])
             }
             CommandGroup(replacing: .help) {
+                Button("Startup Setup…") { model.showingSetup = true }
                 Button("Open Rehearsal Demo") { model.loadDemo() }.disabled(!model.canEditShow)
                 Button("ProCue Setup Guide") {
                     if let url = Bundle.main.url(forResource: "Operator Guide", withExtension: "html") { NSWorkspace.shared.open(url) }

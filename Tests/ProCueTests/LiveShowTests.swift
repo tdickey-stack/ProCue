@@ -121,9 +121,37 @@ struct LiveShowTests {
         model.arm(.follow)
         #expect(!model.isArmed)
         model.enableAutomation()
-        #expect(!model.manualTakeoverActive && !model.isArmed && !model.alwaysOnTop)
+        #expect(!model.manualTakeoverActive && model.mode == .follow && !model.alwaysOnTop)
         #expect(model.showLocked && model.show == original)
+        model.stop()
         model.setShowLocked(false)
         #expect(model.canEditShow)
+    }
+
+    @Test func enablingAfterTakeoverArmsBeforeLTCAndExplainsMissingPrerequisites() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = AppModel(recoveryDirectory: directory)
+        let wasPinned = model.alwaysOnTop
+        defer { model.inputRunning = false; model.alwaysOnTop = wasPinned; model.shutdown(); try? FileManager.default.removeItem(at: directory) }
+        model.show = CueShow(cues: [Cue(label: "Cue", frame: 300, target: SlideTarget(presentationID: "773A1322-AF64-4A04-B471-71DA0D553489", presentationName: "Song", slideIndex: 0))])
+        model.manualTakeover(bringProPresenterForward: false)
+        model.enableAutomation()
+        #expect(model.manualTakeoverActive && !model.isArmed)
+        #expect(model.errorMessage?.contains("Start LTC Input") == true)
+        model.errorMessage = nil
+        model.inputRunning = true
+        model.enableAutomation()
+        #expect(!model.manualTakeoverActive && model.mode == .follow && model.waitingForTimecode)
+        #expect(!model.alwaysOnTop && model.errorMessage == nil)
+        model.manualTakeover(bringProPresenterForward: false)
+        model.dryRun = false
+        model.enableAutomation()
+        #expect(model.manualTakeoverActive && !model.isArmed)
+        #expect(model.errorMessage?.contains("Connect ProPresenter") == true)
+        model.dryRun = true
+        model.show.cues = []
+        model.enableAutomation()
+        #expect(model.manualTakeoverActive && !model.isArmed)
+        #expect(model.errorMessage?.contains("no enabled cues") == true)
     }
 }

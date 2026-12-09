@@ -36,6 +36,7 @@ struct LiveTransportNotice: View {
                 Text("Manual control · Automation disabled").font(.system(size: compact ? 10 : 12, weight: .semibold))
                 Spacer(minLength: 5)
                 Button("Enable ProCue") { model.enableAutomation() }.controlSize(.small)
+                    .disabled(model.operationBlocked).help("Resume Follow automatically at the current timecode")
             }.padding(9).background(Color.red.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
         } else if let overlap = model.recordingOverlap {
             VStack(alignment: .leading, spacing: 7) {
