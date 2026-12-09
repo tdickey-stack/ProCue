@@ -63,7 +63,8 @@ struct ClockAndRateTests {
             expectTrue(engine.arm(.follow))
             expectEqual(engine.receive(frame: clock.frame(now: 5.1 / rate.fps, rate: rate), now: 5 / rate.fps, show: show).map(\.label), ["First"])
             expectTrue(engine.receive(frame: clock.frame(now: 1, rate: rate), now: 1, show: show).isEmpty)
-            expectEqual(engine.mode, .idle)
+            expectEqual(engine.mode, .follow)
+            expectFalse(engine.locked)
         }
     }
     @Test func detectionRejectsAmbiguityAndResetsOnDiscontinuities() {

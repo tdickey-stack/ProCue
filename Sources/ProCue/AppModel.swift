@@ -5,9 +5,12 @@ import Combine
 import ProCueCore
 
 enum RecordSource: String, CaseIterable, Identifiable {
+    case both = "Both"
     case proPresenter = "ProPresenter clicks"
     case proCue = "ProCue buttons"
     var id: String { rawValue }
+    var includesProCue: Bool { self != .proPresenter }
+    var includesProPresenter: Bool { self != .proCue }
 }
 enum TimecodeSource: String, CaseIterable, Identifiable {
     case externalLTC = "External LTC", internalClock = "Internal Clock"
@@ -43,10 +46,13 @@ struct LogEntry: Identifiable {
     @Published var currentSlideIndex: Int?
     @Published var selectionReady = false
     @Published var layout: DisplayLayout = .workspace
+    @Published var settingsVisible = true
+    @Published var showingManualCue = false
+    @Published var collapsedCueSections = Set<UUID>()
     @Published var alwaysOnTop = UserDefaults.standard.bool(forKey: "alwaysOnTop") {
         didSet { UserDefaults.standard.set(alwaysOnTop, forKey: "alwaysOnTop") }
     }
-    @Published var recordSource: RecordSource = .proPresenter
+    @Published var recordSource: RecordSource = .both
     @Published var dryRun = true
     @Published var simulation = false
     @Published var simulatedRunning = false
@@ -72,6 +78,7 @@ struct LogEntry: Identifiable {
     }
 
     private var engine = ChaseEngine()
+    private var recordingEchoes = RecordingEchoFilter()
     private let audio = pc_input_create()!
     private var timer: Timer?
     private var client: ProPresenterClient?
@@ -98,8 +105,8 @@ struct LogEntry: Identifiable {
     private var activity: NSObjectProtocol?
     private let recoveryURL: URL
 
-    init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ProCue", isDirectory: true)
+    init(recoveryDirectory: URL? = nil) {
+        let support = recoveryDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ProCue", isDirectory: true)
         recoveryURL = support.appendingPathComponent("Recovery.procue")
         do { try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true) }
         catch { errorMessage = "Cannot create the autosave folder: \(error.localizedDescription)"; persistenceError = true }
@@ -119,18 +126,26 @@ struct LogEntry: Identifiable {
     var selectedDevice: AudioInputDevice? { devices.first { $0.uid == deviceUID } }
     var isArmed: Bool { mode != .idle }
     var sortedCues: [Cue] { show.sortedCues }
-    var nextCue: Cue? { sortedCues.first { $0.enabled && $0.frame + show.playbackOffsetFrames > (currentFrame ?? -1) } }
-    var canRecord: Bool { locked && !operationBlocked && !persistenceError && (simulation || connected) && (recordSource == .proCue ? (simulation || (selectionReady && presentation != nil)) : (streamReady || simulation)) }
+    var nextCue: Cue? { sortedCues.first { $0.enabled && (mode != .follow || !engine.hasFired($0.id)) && $0.frame + show.playbackOffsetFrames > (currentFrame ?? -1) } }
+    var waitingForTimecode: Bool { isArmed && !locked }
+    var recordButtonTitle: String { mode == .record ? (locked ? "Recording" : "Record Armed") : "Arm Record" }
+    var followButtonTitle: String { mode == .follow ? (locked ? "Following" : "Follow Armed") : "Arm Follow" }
+    var transportLabel: String { isArmed ? (waitingForTimecode ? "ARMED · WAITING" : mode == .record ? "RECORDING" : "FOLLOWING") : "IDLE" }
+    private var sourceReadyToArm: Bool { usesInternalClock || inputRunning }
+    var canRecord: Bool {
+        sourceReadyToArm && !operationBlocked && !persistenceError && (simulation || connected) &&
+        (simulation || (recordSource.includesProPresenter ? streamReady : selectionReady && presentation != nil))
+    }
     var canNavigateSlides: Bool {
         (simulation || (connected && selectionReady)) && !operationBlocked && mode != .follow &&
-        (mode != .record || recordSource == .proCue)
+        (mode != .record || (recordSource.includesProCue && locked))
     }
     var nextSlide: PresentationSlide? { SlideNavigation.next(in: presentation?.slides ?? [], after: currentSlideIndex) }
     var previousSlide: PresentationSlide? { SlideNavigation.previous(in: presentation?.slides ?? [], before: currentSlideIndex) }
     var currentSlide: PresentationSlide? { presentation?.slides.first { $0.index == currentSlideIndex } }
     func nextSlideAction() { if canNavigateSlides, let slide = nextSlide { triggerSlide(slide) } }
     func previousSlideAction() { if canNavigateSlides, let slide = previousSlide { triggerSlide(slide) } }
-    var canFollow: Bool { locked && !operationBlocked && !show.cues.isEmpty && (dryRun || connected) }
+    var canFollow: Bool { sourceReadyToArm && !operationBlocked && show.cues.contains(where: \.enabled) && (dryRun || simulation || connected) }
     var usesInternalClock: Bool { simulation || timecodeSource == .internalClock }
     var clockRunning: Bool { simulation ? simulatedRunning : internalClockRunning }
     var timecodeHeading: String { simulation ? "REHEARSAL CLOCK" : usesInternalClock ? "INTERNAL CLOCK" : "INCOMING LTC" }
@@ -156,13 +171,13 @@ struct LogEntry: Identifiable {
         let now = pc_host_seconds()
         if internalClockRunning {
             internalClock.pause(now: now, rate: show.rate)
-            stop("Internal clock paused. Resume, then arm again.")
-            internalClockRunning = false; engine.reset(); locked = false
+            suspendTimecode("Internal clock paused.")
+            internalClockRunning = false; locked = false
             if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         } else {
-            engine.reset(); lastInternalFrame = nil
+            lastInternalFrame = nil
             internalClock.start(now: now); internalClockRunning = true
-            status = "Internal clock running. Ready to record or follow timecode."
+            status = isArmed ? "Armed. Waiting for advancing timecode." : "Internal clock running. Ready to record or follow timecode."
             activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Running show timecode")
         }
         displayInternalPosition(now: now)
@@ -239,14 +254,14 @@ struct LogEntry: Identifiable {
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
     }
     func stop(_ reason: String = "Stopped. All pending cues cancelled.") {
-        transportID = UUID(); outputTask?.cancel(); outputTask = nil; pending.removeAll()
+        cancelPendingOutput()
         engine.stop(reason); mode = .idle; status = reason
         log(reason)
     }
     func arm(_ requested: ChaseEngine.Mode) {
         guard !isArmed else { stop(); return }
         guard !operationBlocked else { return }
-        engine.watchdog(now: pc_host_seconds())
+        checkTimecodeFreshness()
         guard requested == .record ? canRecord : canFollow else { return }
         do { try show.validate() } catch { fail(error); return }
         if requested == .follow, !dryRun, !simulation, let client {
@@ -271,11 +286,35 @@ struct LogEntry: Identifiable {
         finishArming(requested)
     }
     private func finishArming(_ requested: ChaseEngine.Mode) {
-        engine.watchdog(now: pc_host_seconds())
+        checkTimecodeFreshness()
+        guard sourceReadyToArm, !updateInProgress,
+              requested != .record || (!persistenceError && (simulation || connected)),
+              requested != .follow || (dryRun || simulation || connected) else { return }
         guard engine.arm(requested) else { return }
         transportID = UUID(); lastFired = nil; mode = requested
-        status = requested == .record ? "Recording \(recordSource.rawValue.lowercased()) at \(usesInternalClock ? "internal" : "incoming") timecode." : "Following timecode. Cues at or before the current position are skipped."
+        status = transportStatus
         log(status)
+    }
+    private func cancelPendingOutput() {
+        transportID = UUID(); outputTask?.cancel(); outputTask = nil; pending.removeAll()
+        recordingEchoes.reset()
+    }
+    private func suspendTimecode(_ reason: String) {
+        if engine.locked { cancelPendingOutput() }
+        engine.suspend(reason)
+    }
+    private func checkTimecodeFreshness() {
+        let wasLocked = engine.locked
+        engine.watchdog(now: pc_host_seconds())
+        if wasLocked && !engine.locked { cancelPendingOutput() }
+    }
+    private var transportStatus: String {
+        if engine.mode != .idle && !engine.locked {
+            return "\(engine.mode == .record ? "Record" : "Follow") armed · \(engine.stopReason ?? "Waiting for timecode.")"
+        }
+        if engine.mode == .record { return "Recording \(recordSource == .both ? "ProPresenter clicks and ProCue buttons" : recordSource.rawValue.lowercased())." }
+        if engine.mode == .follow { return "Following timecode. Waiting through gaps; cues before each new position are skipped." }
+        return engine.stopReason ?? status
     }
     private func tick() {
         let now = pc_host_seconds()
@@ -314,24 +353,24 @@ struct LogEntry: Identifiable {
                 lastLTCReceived = frame.hostSeconds
                 guard frame.reverse == 0 else {
                     rateDetector.reset(); detectedRate = nil
-                    engine.reset("Reverse LTC is not supported. Play timecode forward, then re-arm."); continue
+                    suspendTimecode("Waiting for forward LTC."); continue
                 }
                 let detected = rateDetector.observe(sampleStart: frame.sampleStart, sampleEnd: frame.sampleEnd,
                                                     sampleRate: frame.sampleRate, dropFrame: frame.dropFrame != 0)
                 if detectedRate != detected { detectedRate = detected }
                 guard let detected else {
                     rateSamples = 0
-                    engine.reset("Measuring LTC rate… allow two seconds of steady timecode.")
+                    suspendTimecode("Measuring LTC rate… allow two seconds of steady timecode.")
                     continue
                 }
                 if autoDetectRate, show.cues.isEmpty, show.rate != detected {
-                    stop("Detected \(detected.title). Show rate updated; arm when ready.")
-                    engine.reset(); show.rate = detected; changed()
+                    suspendTimecode("Detected \(detected.title). Acquiring timecode…")
+                    show.rate = detected; changed()
                 }
                 guard detected == show.rate.ltcRate,
                       let number = try? show.rate.frameNumberFromLTC(hours: Int(frame.hours), minutes: Int(frame.minutes), seconds: Int(frame.seconds), frames: Int(frame.frames)) else {
                     rateSamples = 0
-                    engine.reset("Incoming LTC is \(detected.title); this show needs \(show.rate.ltcRate.title). Cue timing is unchanged. Match the source or start a new show.")
+                    suspendTimecode("Incoming LTC is \(detected.title); this show needs \(show.rate.ltcRate.title). Waiting for the matching rate.")
                     continue
                 }
                 rateSamples += 1
@@ -343,7 +382,7 @@ struct LogEntry: Identifiable {
                 }
             }
         }
-        engine.watchdog(now: now)
+        checkTimecodeFreshness()
         if previousMode != .idle && engine.mode == .idle {
             stop(engine.stopReason ?? "Transport stopped.")
         }
@@ -360,11 +399,14 @@ struct LogEntry: Identifiable {
                 let value = pc_input_peak(audio)
                 if peak != value { peak = value }
             }
-            if engine.mode == .idle, let reason = engine.stopReason, status != reason { status = reason }
+            let message = transportStatus
+            if status != message { status = message }
         }
     }
     private func accept(frame: Int, at now: Double) {
+        let wasLocked = engine.locked
         let cues = engine.receive(frame: frame, now: now, show: show)
+        if wasLocked && !engine.locked { cancelPendingOutput() }
         for cue in cues { enqueue(cue, at: now) }
     }
 
@@ -442,7 +484,7 @@ struct LogEntry: Identifiable {
             } catch {
                 guard !Task.isCancelled, let self, token == self.sessionID else { return }
                 self.streamReady = false
-                if self.mode == .record && self.recordSource == .proPresenter { self.stop("Slide event stream disconnected. Reconnect to record again.") }
+                if self.mode == .record && self.recordSource.includesProPresenter { self.stop("Slide event stream disconnected. Reconnect to record again.") }
                 self.log("Slide observation unavailable: \(error.localizedDescription)")
             }
         }
@@ -452,12 +494,16 @@ struct LogEntry: Identifiable {
         let wasReady = streamReady; streamReady = true
         let previous = lastPosition; lastPosition = value.presentation_index
         guard let position = value.presentation_index else { return }
-        let recording = wasReady && position != previous && mode == .record && recordSource == .proPresenter && !simulation
-        // Stamp receipt before any asynchronous API reads, preserving the selected timecode source’s instant.
-        engine.watchdog(now: pc_host_seconds())
+        // Timestamp and classify before any asynchronous reads of the active arrangement.
+        checkTimecodeFreshness()
+        let now = pc_host_seconds()
+        let echo = recordingEchoes.consume(presentationID: position.presentation_id.uuid, slideIndex: position.index, at: now)
+        let recording = wasReady && position != previous && engine.mode == .record && engine.locked &&
+            recordSource.includesProPresenter && !simulation && !echo
         let receivedFrame = engine.currentFrame
         let recordingToken = transportID
-        guard recording || (outputTask == nil && !simulation && !(mode == .record && recordSource == .proCue)) else { return }
+        if echo { return }
+        guard recording || (outputTask == nil && !simulation) else { return }
         guard let client else { return }
         do {
             let active = try await client.activePresentation()
@@ -479,7 +525,7 @@ struct LogEntry: Identifiable {
     }
     private func installPresentation(_ value: Presentation) {
         guard presentation?.hasSameSelection(as: value) != true else { return }
-        if mode == .record && recordSource == .proCue { stop("Presentation or arrangement changed. Review the new slides, then press Record again.") }
+        // Recording spans songs; each cue retains its own selected arrangement.
         presentation = value; currentSlideIndex = nil
         if let client, !simulation {
             let token = sessionID
@@ -508,7 +554,7 @@ struct LogEntry: Identifiable {
     }
     func triggerSlide(_ slide: PresentationSlide) {
         guard canNavigateSlides, slide.enabled, let presentation,
-              mode != .record || recordSource == .proCue else { return }
+              mode != .record || recordSource.includesProCue else { return }
         let target: SlideTarget
         do { target = try presentation.target(at: slide.index) } catch { fail(error); return }
         if mode == .record {
@@ -519,12 +565,14 @@ struct LogEntry: Identifiable {
         enqueue(cue, at: pc_host_seconds())
     }
     @discardableResult private func capture(target: SlideTarget, label: String, frame capturedFrame: Int? = nil) -> Bool {
-        engine.watchdog(now: pc_host_seconds())
+        checkTimecodeFreshness()
         guard engine.mode == .record, engine.locked, let frame = capturedFrame ?? engine.currentFrame else {
-            stop("Cannot record without fresh, advancing timecode."); return false
+            return false
         }
         let cue = Cue(label: label, frame: frame, target: target)
-        show.cues.append(cue); selectedCue = cue.id; changed()
+        show.cues.append(cue); selectedCue = cue.id
+        if let section = show.cueSections.first(where: { $0.cues.contains(where: { $0.id == cue.id }) }) { collapsedCueSections.remove(section.id) }
+        changed()
         log("Recorded \(Timecode(frameNumber: frame, rate: show.rate).description) · \(label)")
         return true
     }
@@ -547,6 +595,10 @@ struct LogEntry: Identifiable {
                     self.stop("A slide command fell behind by more than 150 ms. Re-arm after checking ProPresenter."); return
                 }
                 do {
+                    if self.engine.mode == .record, self.recordSource.includesProPresenter,
+                       self.lastPosition?.presentation_id.uuid != next.target.presentationID || self.lastPosition?.index != next.target.slideIndex {
+                        self.recordingEchoes.sent(next.target, at: pc_host_seconds())
+                    }
                     try await client.trigger(next.target, preparationLimit: max(0, 0.15 - (pc_host_seconds() - capturedAt)))
                     guard !Task.isCancelled, token == self.transportID else { return }
                     self.lastFired = next.id
@@ -600,13 +652,13 @@ struct LogEntry: Identifiable {
         }
     }
     func newShow() {
-        guard !updateInProgress else { return }
+        guard !operationBlocked, !isArmed else { return }
         guard confirmReplacement() else { return }
         stopInput(); simulation = false; presentation = nil; currentSlideIndex = nil; selectionReady = false
-        show = CueShow(); showURL = nil; selectedCue = nil; resetInternalPosition(); changed()
+        show = CueShow(); showURL = nil; selectedCue = nil; collapsedCueSections.removeAll(); resetInternalPosition(); changed()
     }
     func openShow() {
-        guard !updateInProgress else { return }
+        guard !operationBlocked, !isArmed else { return }
         guard confirmReplacement() else { return }
         let panel = NSOpenPanel(); panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.init(filenameExtension: "procue") ?? .json, .json]
@@ -617,16 +669,16 @@ struct LogEntry: Identifiable {
         do {
             let loaded = try CueShow.load(from: url)
             stopInput(); simulation = false; presentation = nil; currentSlideIndex = nil; selectionReady = false
-            show = loaded; showURL = url; selectedCue = nil; resetInternalPosition(); changed(); dirty = false
+            show = loaded; showURL = url; selectedCue = nil; collapsedCueSections.removeAll(); resetInternalPosition(); changed(); dirty = false
             status = "Loaded \(show.name). Start your timecode source to rehearse."
         } catch { fail(error) }
     }
     func deleteSelected() {
-        guard !isArmed, let selectedCue else { return }
+        guard !operationBlocked, !isArmed, let selectedCue else { return }
         show.cues.removeAll { $0.id == selectedCue }; self.selectedCue = nil; changed()
     }
     func updateCue(_ updated: Cue) {
-        guard !isArmed, let index = show.cues.firstIndex(where: { $0.id == updated.id }) else { return }
+        guard !operationBlocked, !isArmed, let index = show.cues.firstIndex(where: { $0.id == updated.id }) else { return }
         var candidate = show; candidate.cues[index] = updated
         do { try candidate.validate(); show = candidate; changed() } catch { fail(error) }
     }
@@ -643,9 +695,9 @@ struct LogEntry: Identifiable {
         if timecodeSource == .internalClock { displayInternalPosition(now: pc_host_seconds()) }
     }
     func loadDemo() {
-        guard !updateInProgress else { return }
+        guard !operationBlocked, !isArmed else { return }
         guard confirmReplacement() else { return }
-        stopInput(); simulation = true; dryRun = true; recordSource = .proCue; currentSlideIndex = nil; selectionReady = true
+        stopInput(); simulation = true; dryRun = true; recordSource = .both; currentSlideIndex = nil; selectionReady = true
         let uuid = "773A1322-AF64-4A04-B471-71DA0D553489"
         let titles = ["Christmas at CrossPointe", "O come, all ye faithful", "Joyful and triumphant", "O come, let us adore Him"]
         let data: [String: Any] = ["id": ["uuid": uuid, "name": "Christmas rehearsal"], "groups": [["name": "Demo", "slides": titles.map { ["text": $0, "label": "", "enabled": true] as [String: Any] }]]]
@@ -658,7 +710,7 @@ struct LogEntry: Identifiable {
     }
     func toggleSimulation() {
         guard simulation else { return }
-        if simulatedRunning { stop("Rehearsal clock paused."); simulationBase = engine.currentFrame ?? simulationBase; simulatedRunning = false; engine.reset() }
+        if simulatedRunning { simulationBase = engine.currentFrame ?? simulationBase; suspendTimecode("Rehearsal clock paused."); simulatedRunning = false; locked = false }
         else { simulationStart = pc_host_seconds(); lastSimFrame = nil; simulatedRunning = true }
     }
     func rewindSimulation() {

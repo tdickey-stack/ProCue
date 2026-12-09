@@ -9,6 +9,6 @@ let package = Package(
         .target(name: "ProCueCore"),
         .target(name: "AudioBridge", dependencies: [.product(name: "LTC", package: "libltc")], linkerSettings: [.linkedFramework("CoreAudio"), .linkedFramework("AudioUnit"), .linkedFramework("AudioToolbox")]),
         .executableTarget(name: "ProCue", dependencies: ["ProCueCore", "AudioBridge", "Sparkle"], linkerSettings: [.linkedFramework("AVFoundation")]),
-        .testTarget(name: "ProCueTests", dependencies: ["ProCueCore", "AudioBridge", .product(name: "LTC", package: "libltc")])
+        .testTarget(name: "ProCueTests", dependencies: ["ProCue", "ProCueCore", "AudioBridge", .product(name: "LTC", package: "libltc")])
     ], cLanguageStandard: .c11
 )

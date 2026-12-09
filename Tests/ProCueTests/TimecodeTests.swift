@@ -42,29 +42,29 @@ struct ChaseEngineTests {
     func lock(_ engine: inout ChaseEngine, show: CueShow) {
         for frame in 100...102 { _ = engine.receive(frame: frame, now: Double(frame - 100) / 30, show: show) }
     }
-    @Test func testRequiresLockAndDoesNotFireOnArm() {
+    @Test func testCanArmBeforeLockAndDoesNotFireOnArm() {
         var engine = ChaseEngine(); let show = fixture()
-        expectFalse(engine.arm(.follow)); lock(&engine, show: show)
+        expectTrue(engine.arm(.follow)); lock(&engine, show: show)
         expectTrue(engine.locked); expectTrue(engine.arm(.follow))
         expectTrue(engine.receive(frame: 102, now: 0.07, show: show).isEmpty)
         expectEqual(engine.receive(frame: 105, now: 0.16, show: show).map(\.label), ["One"])
         expectTrue(engine.receive(frame: 105, now: 0.17, show: show).isEmpty)
         expectEqual(engine.receive(frame: 107, now: 0.23, show: show).map(\.label), ["Two"])
     }
-    @Test func testSeekAndReverseDisarmWithoutCatchup() {
+    @Test func testSeekAndReverseWaitWithoutCatchup() {
         for destination in [10, 300, 0] {
             var engine = ChaseEngine(); let show = fixture(); lock(&engine, show: show); _ = engine.arm(.follow)
             expectTrue(engine.receive(frame: destination, now: 0.1, show: show).isEmpty)
-            expectEqual(engine.mode, .idle); expectFalse(engine.locked)
+            expectEqual(engine.mode, .follow); expectFalse(engine.locked)
         }
     }
-    @Test func testLossAndFrozenFramesDisarm() {
+    @Test func testLossAndFrozenFramesStayArmed() {
         var engine = ChaseEngine(); let show = fixture(); lock(&engine, show: show); _ = engine.arm(.record)
         for instant in [0.1, 0.2, 0.3] { _ = engine.receive(frame: 102, now: instant, show: show) }
         engine.watchdog(now: 0.32)
-        expectEqual(engine.mode, .idle); expectFalse(engine.locked)
+        expectEqual(engine.mode, .record); expectFalse(engine.locked)
         _ = engine.receive(frame: 105, now: 0.4, show: show)
-        expectEqual(engine.mode, .idle)
+        expectEqual(engine.mode, .record)
     }
     @Test func testDisabledOffsetAndStableSameTimeOrder() {
         var engine = ChaseEngine()
@@ -79,12 +79,13 @@ struct ChaseEngineTests {
         engine.stop(); _ = engine.arm(.follow)
         expectEqual(engine.receive(frame: 107, now: 0.23, show: show).map(\.label), ["Two"])
     }
-    @Test func testMidnightStops() {
+    @Test func testMidnightWaitsForLock() {
         var engine = ChaseEngine(); let show = fixture()
         for frame in (show.rate.framesPerDay - 3)..<show.rate.framesPerDay { _ = engine.receive(frame: frame, now: Double(frame - show.rate.framesPerDay + 3) / 30, show: show) }
         _ = engine.arm(.follow)
         expectTrue(engine.receive(frame: 0, now: 0.1, show: show).isEmpty)
-        expectEqual(engine.mode, .idle)
+        expectEqual(engine.mode, .follow)
+        expectFalse(engine.locked)
     }
     @Test func testShowRoundtripAndValidation() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".procue")

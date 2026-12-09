@@ -13,6 +13,7 @@ struct ContentView: View {
             if model.layout == .workspace { workspace }
             else { ShowView(model: model) }
         }
+        .sheet(isPresented: $model.showingManualCue) { ManualCueSheet(model: model) }
         .disabled(model.updateInProgress)
         .frame(minWidth: model.layout.minimumSize.width, minHeight: model.layout.minimumSize.height)
         .background(WindowPresentation(layout: model.layout, floating: model.alwaysOnTop))
@@ -44,8 +45,10 @@ struct ContentView: View {
                         HStack { Text("Activity").font(.system(size: 12, weight: .semibold)); Spacer(); Text(model.logs.first?.message ?? "Ready for rehearsal").lineLimit(1).font(.system(size: 11)).foregroundStyle(.secondary) }
                     }
                 }.padding(22).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                Divider()
-                inspector.frame(width: 295)
+                if model.settingsVisible {
+                    Divider()
+                    inspector.frame(width: 295)
+                }
             }
             Divider()
             footer
@@ -54,7 +57,7 @@ struct ContentView: View {
         .tint(accent)
     }
     private var header: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             Image(systemName: "waveform.path").font(.system(size: 25, weight: .bold)).foregroundStyle(accent)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -70,15 +73,18 @@ struct ContentView: View {
                     .font(.system(size: 13, weight: .semibold)).textFieldStyle(.plain).disabled(model.isArmed)
                 Text(model.showURL?.lastPathComponent ?? (model.dirty ? "Working copy · autosaved locally" : "New show"))
                     .font(.system(size: 10)).foregroundStyle(.secondary)
-            }.frame(maxWidth: 290, alignment: .leading)
+            }.frame(minWidth: 90, maxWidth: 220, alignment: .leading)
             Spacer()
-            DisplayMenu(model: model)
-            Button { model.openShow() } label: { Image(systemName: "folder"); Text("Open") }.disabled(model.isArmed)
-            Button { model.save() } label: { Image(systemName: "square.and.arrow.down"); Text(model.dirty ? "Save…" : "Save") }
-            Menu {
-                CheckForUpdatesButton(model: model, updater: model.updater)
-                Divider()
-                Button("New Show") { model.newShow() }; Button("Open Rehearsal Demo") { model.loadDemo() } } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 25).disabled(model.isArmed)
+            Button { model.newShow() } label: { Label("New", systemImage: "doc.badge.plus") }.disabled(model.isArmed || model.operationBlocked).help("New Show")
+            Button { model.openShow() } label: { Label("Open", systemImage: "folder") }.disabled(model.isArmed || model.operationBlocked)
+            Button { model.save() } label: { Label(model.dirty ? "Save…" : "Save", systemImage: "square.and.arrow.down") }
+            Button("Demo") { model.loadDemo() }.disabled(model.isArmed || model.operationBlocked).help("Open Rehearsal Demo")
+            CheckForUpdatesButton(model: model, updater: model.updater, title: "Updates")
+            ModeButtons(model: model)
+            Button { model.settingsVisible.toggle() } label: { Image(systemName: "gearshape") }
+                .tint(model.settingsVisible ? accent : .secondary)
+                .help(model.settingsVisible ? "Hide Settings" : "Show Settings")
+                .accessibilityLabel(model.settingsVisible ? "Hide Settings" : "Show Settings")
         }.buttonStyle(.bordered).padding(.horizontal, 24).padding(.vertical, 18)
     }
     private var clockPanel: some View {
@@ -98,11 +104,11 @@ struct ContentView: View {
                 .accessibilityLabel("Timecode \(model.clockText)")
             HStack(spacing: 10) {
                 Button { model.arm(.record) } label: {
-                    Label(model.mode == .record ? "Recording" : "Record", systemImage: "record.circle")
-                        .frame(width: 108, height: 26)
+                    Label(model.recordButtonTitle, systemImage: "record.circle")
+                        .frame(width: 120, height: 26)
                 }.tint(model.mode == .record ? .red : nil).disabled((!model.canRecord || model.isArmed) && model.mode != .record)
                 Button { model.arm(.follow) } label: {
-                    Label(model.mode == .follow ? "Following" : "Follow Timecode", systemImage: "play.fill").frame(width: 130, height: 26)
+                    Label(model.followButtonTitle, systemImage: "play.fill").frame(width: 130, height: 26)
                 }.tint(model.mode == .follow ? mint : accent).disabled((!model.canFollow || model.isArmed) && model.mode != .follow)
                 Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill").frame(width: 75, height: 26) }
                     .keyboardShortcut(.escape, modifiers: [])
@@ -130,28 +136,23 @@ struct ContentView: View {
                     Text("NEXT  \(Timecode(frameNumber: next.frame + model.show.playbackOffsetFrames, rate: model.show.rate).description)")
                         .font(.system(size: 10, weight: .medium, design: .monospaced)).foregroundStyle(mint)
                 }
+                Button { model.showingManualCue = true } label: { Label("Add Cue", systemImage: "plus") }.disabled(model.isArmed || model.operationBlocked)
+                Button { model.settingsVisible = true } label: { Image(systemName: "pencil") }.disabled(model.selectedCue == nil || model.isArmed).help("Edit selected cue")
+                Button {
+                    let ids = Set(model.show.cueSections.map(\.id))
+                    model.collapsedCueSections = ids.isSubset(of: model.collapsedCueSections) ? [] : ids
+                } label: { Image(systemName: "list.bullet.indent") }.help("Collapse or expand all songs").disabled(model.show.cues.isEmpty)
                 Button { model.deleteSelected() } label: { Image(systemName: "trash") }.buttonStyle(.borderless).disabled(model.selectedCue == nil || model.isArmed).help("Delete selected cue")
             }
             if model.show.cues.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "list.bullet.rectangle").font(.system(size: 30)).foregroundStyle(accent.opacity(0.7))
                     Text("Your next rehearsal becomes the cue list.").font(.system(size: 14, weight: .medium))
-                    Text("Connect ProPresenter, lock to LTC, then press Record.\nSlide changes will appear here with their timecode.").font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text("Connect ProPresenter and arm Record, or add a manual cue.\nSlide changes are grouped by song with their timecode.").font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Button("Try the rehearsal demo") { model.loadDemo() }.padding(.top, 4)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).background(panel.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
             } else {
-                Table(model.sortedCues, selection: $model.selectedCue) {
-                    TableColumn("") { cue in
-                        Image(systemName: cue.id == model.lastFired ? "checkmark.circle.fill" : cue.enabled ? "circle.fill" : "circle")
-                            .font(.system(size: cue.id == model.lastFired ? 12 : 6)).foregroundStyle(cue.id == model.lastFired ? mint : cue.enabled ? accent : .secondary)
-                    }.width(18)
-                    TableColumn("TIMECODE") { cue in
-                        Text(Timecode(frameNumber: cue.frame, rate: model.show.rate).description).font(.system(size: 12, weight: .medium, design: .monospaced))
-                    }.width(115)
-                    TableColumn("CUE") { cue in Text(cue.label).lineLimit(1).foregroundStyle(cue.enabled ? .primary : .secondary) }
-                    TableColumn("PRESENTATION") { cue in Text(cue.target.presentationName).font(.system(size: 11)).foregroundStyle(.secondary) }
-                    TableColumn("SLIDE") { cue in Text("\(cue.target.slideIndex + 1)").font(.system(size: 12, design: .monospaced)) }.width(45)
-                }.clipShape(RoundedRectangle(cornerRadius: 8))
+                GroupedCueList(model: model, editing: true)
             }
         }.frame(minHeight: 200, maxHeight: .infinity)
     }
@@ -278,10 +279,11 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     sectionLabel("03", "Recording & output")
                     Picker("Record using", selection: $model.recordSource) { ForEach(RecordSource.allCases) { Text($0.rawValue).tag($0) } }.labelsHidden().disabled(model.isArmed)
-                    if model.recordSource == .proPresenter {
+                    if model.recordSource.includesProPresenter {
                         Text(model.streamReady ? "Slide-change events connected. Repeated clicks on the same active slide may not produce an event." : "Connect ProPresenter to receive slide-change events.").font(.system(size: 10)).foregroundStyle(.secondary)
-                    } else {
-                        Text("Use the large Back / Next buttons or ⌘← / ⌘→. Each press records the current timecode frame. Start triggers the first enabled slide.").font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                    if model.recordSource.includesProCue {
+                        Text("Use the large Back / Next buttons or ⌘← / ⌘→. Each press records the current timecode frame once LTC is locked. Both mode also records clicks in ProPresenter without duplicating your ProCue presses.").font(.system(size: 10)).foregroundStyle(.secondary)
                     }
                     Toggle("Dry run", isOn: Binding(get: { model.dryRun }, set: model.setDryRun)).disabled(model.isArmed || model.simulation || model.operationBlocked)
                     Text("Dry run suppresses commands from ProCue. Clicks inside ProPresenter still control its output.").font(.system(size: 10)).foregroundStyle(.secondary)
@@ -303,7 +305,7 @@ struct ContentView: View {
     private var footer: some View {
         HStack(spacing: 9) {
             Circle().fill(model.mode == .record ? .red : model.mode == .follow ? mint : .gray).frame(width: 6, height: 6)
-            Text(model.mode.rawValue.uppercased()).font(.system(size: 10, weight: .bold)).tracking(0.8)
+            Text(model.transportLabel).font(.system(size: 10, weight: .bold)).tracking(0.8)
             Text(model.status).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
             Spacer()
             Text("ESC  STOP").font(.system(size: 9, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)

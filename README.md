@@ -4,9 +4,9 @@ Native macOS cue recording and playback against external SMPTE LTC or an interna
 
 ## Run
 
-Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.4.0 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
+Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.5.0 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
 
-Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.4.0-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
+Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.5.0-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
 
 For a first look, choose **Help → Open Rehearsal Demo**, **Start Clock**, then **Follow Timecode**. The demo uses simulated timecode and forcibly disables live commands. It does not test audio decoding or Dante routing.
 
@@ -14,7 +14,7 @@ Read [the operator guide](Docs/Operator%20Guide.html) for both recording workflo
 
 ## Updates
 
-Choose **ProCue → Check for Updates…** (also in the workspace’s More menu). Stop LTC input or pause the internal clock and stop cues first. Sparkle shows release notes, download progress, and **Install and Relaunch** after the download is complete. Updates are verified with ProCue’s Ed25519 key before extraction; the feed is signed too. The working show is saved before updating and reopens disarmed with Dry run enabled.
+Choose **ProCue → Check for Updates…** (also the Updates button in Edit mode). Stop LTC input or pause the internal clock and stop cues first. Sparkle shows release notes, download progress, and **Install and Relaunch** after the download is complete. Updates are verified with ProCue’s Ed25519 key before extraction; the feed is signed too. The working show is saved before updating and reopens disarmed with Dry run enabled.
 
 There are no automatic background checks, silent installs, or usage analytics. Internet is needed only to obtain an update. Canceling a check/download leaves the installed app in place. An offline check reports a connection error and does not affect local show operation.
 
@@ -27,14 +27,14 @@ This test release is **not Apple-notarized**. A DMG and signed update archive do
 3. Route MultiTracks Playback's LTC through Dante Via / the available CoreAudio input. Select that device and its LTC channel in ProCue. ProCue does not configure Dante or change the system's default audio device.
 4. Leave **LTC rate → Auto Detect** selected, or choose **Match Show Rate** and select the intended rate. Play steady LTC for about two seconds to measure its cadence. Auto sets the rate of an empty show; a show with cues keeps its saved rate and refuses a mismatched source.
 5. Start LTC Input, grant microphone access, and run Playback with pre-roll until **LOCKED** appears.
-6. Select **ProPresenter clicks** or **ProCue buttons**, then Record. Stop and save the `.procue` show.
-7. Rewind Playback to before the first cue, wait for lock, enable Follow, and rehearse with **Dry run** on. Disable Dry run while stopped to execute real slide commands.
+6. Leave **Record using → Both** selected to record ProPresenter clicks and ProCue buttons together. Press **Arm Record** before Playback starts, or while it is running. Stop and save the `.procue` show.
+7. Locate Playback at least three seconds before the first cue, press **Arm Follow**, and start Playback. Rehearse with **Dry run** on; turn it off while stopped for live slide output.
 
 Supported show rates: **23.976, 24, 25, 29.97 NDF/DF, 30, 47.952, 48, 50, 59.94 NDF/DF, and 60 fps**. Fractional rates use the exact 1000/1001 ratio. Drop-frame skips two labels per minute at 29.97, or four at 59.94, except every tenth minute; no actual frames are dropped.
 
 ### Test without LTC
 
-Exit the demo and select **Timecode source → Internal Clock**. Choose the rate before adding cues. Enter a timecode and press **Set**, or choose **5 Seconds Before First Cue**. Press **Start Clock**, then Record or Follow Timecode. Both ProCue-button and ProPresenter-click recording use this clock, and disabling Dry run allows real slide output. Pause, Set/Reset, source changes, and sleep disarm cues; resume/start and deliberately arm again. Stop/Escape stops cues while the clock continues.
+Exit the demo and select **Timecode source → Internal Clock**. Choose the rate before adding cues. Enter a timecode and press **Set**, or choose **5 Seconds Before First Cue**. Press **Start Clock**, then Record or Follow Timecode. Both ProCue-button and ProPresenter-click recording use this clock, and disabling Dry run allows real slide output. Pause keeps cues armed and waits for the clock to resume. Set/Reset, source changes, and sleep disarm cues. Stop/Escape stops cues while the clock continues.
 
 The internal clock uses monotonic elapsed time, runs at every listed rate, and requires no audio device or microphone permission. It drives ProCue only: it does **not** transmit LTC audio to Dante, Vista, or other applications. The separate rehearsal demo still blocks live commands.
 
@@ -56,7 +56,7 @@ open build/ProCue.app
 
 Quit ProCue before rebuilding its app bundle. Run `Scripts/package-app.sh` to build both CPU architectures and create the drag-to-Applications DMG, updater ZIP, and SHA-256 checksums. DMG packaging bootstraps a local Python environment using `Scripts/dmg-requirements.txt` on its first run; subsequent packaging works offline.
 
-The test script starts a temporary HTTP fixture bound to localhost, runs Swift Testing, and stops the fixture. It does **not** send commands to real ProPresenter. Tests cover the entire 24-hour frame-count round trip at 30 fps and both drop-frame rates, drop-frame boundaries, chase ordering and disarming, file validation, generated LTC decoded at 44.1/48/96 kHz, and HTTP/stream parsing against the fixture.
+The test script starts a temporary HTTP fixture bound to localhost, runs Swift Testing, and stops the fixture. It does **not** send commands to real ProPresenter. Tests cover the entire 24-hour frame-count round trip at 30 fps and both drop-frame rates, drop-frame boundaries, chase ordering, arming before input, resuming through gaps, combined recording with echoed events, manual cues, song grouping, and explicit stopping, file validation, generated LTC decoded at 44.1/48/96 kHz, and HTTP/stream parsing against the fixture.
 
 The build script produces an ad-hoc signed app with a replaceable `Contents/Frameworks/libLTC.dylib`. It is not Developer ID signed or notarized for public distribution. Use the `.app`, rather than the bare Swift executable, for stable microphone permission identity.
 
@@ -75,11 +75,11 @@ The queue drains every 8 ms on the main run loop; the display refreshes at up to
 
 ## Defined transport behavior
 
-- External input requires about two seconds to verify its rate, followed by three advancing frames to establish lock. Allow at least three seconds of external pre-roll. Internal timecode needs three advancing frames. Arm only after lock.
+- External input requires about two seconds to verify its rate, followed by three advancing frames to establish lock. Allow at least three seconds of external pre-roll. Internal timecode needs three advancing frames. Arm before or after lock; recording/following begins only once advancing timecode is verified.
 - Follow executes future enabled cues once, in cue-list order, crossing at most three frame counts per update.
 - Stop/Escape cancels unsent commands. A command already delivered to ProPresenter cannot be recalled.
-- Loss/frozen timecode for 250 ms, reverse motion, a jump beyond three frames, midnight wrap, stale processing, or input failure disarms the transport. Restoration does **not** re-arm it.
-- Arming at/after a cue skips it. Rewind before it and arm again to replay it. Rehearsal repeats and song jumps deliberately require re-arming.
+- Loss/frozen timecode for 250 ms, reverse motion, a jump beyond three frames, midnight wrap, or a mismatched rate suspends execution while keeping Record/Follow armed. Fresh, matching forward timecode resumes it after lock. No cues are sent while waiting. Stale processing or input failure still disarms the transport.
+- Arming or reacquiring at/after a cue skips it. Already-fired cues remain marked across timecode gaps and seeks. For a new rehearsal take, press Stop, rewind before the cues, and arm again; song-to-song gaps need no operator action.
 - A failed or late command stops the queue; triggers are never retried automatically.
 - Before live Follow, ProCue fetches referenced presentations and verifies that each enabled cue's slide index exists and is enabled. This does not detect content changes or slide reordering; rehearse after editing presentations.
 - ProPresenter event recording stamps the latest frame from the selected timecode source when a slide-change notification is received. API/event and frame-decoding latency remain; repeated presses of the already-active slide may not be emitted by ProPresenter. Use ProCue buttons to record repeated triggers reliably.
@@ -90,7 +90,7 @@ The queue drains every 8 ms on the main run loop; the display refreshes at up to
 
 ## Validation status
 
-See [VALIDATION.md](Docs/VALIDATION.md) for executed checks and the remaining hardware rehearsal. Software test success does not establish measured Dante-to-screen timing or compatibility with every ProPresenter 7 release.
+Run `Scripts/test.sh` for the automated checks; keep the actual Dante/Playback rehearsal on the target Mac as a separate validation step. Software test success does not establish measured Dante-to-screen timing or compatibility with every ProPresenter 7 release.
 
 ## Sources and licenses
 
@@ -99,8 +99,10 @@ See [VALIDATION.md](Docs/VALIDATION.md) for executed checks and the remaining ha
 - [libltc](https://github.com/x42/libltc/tree/v1.3.2), LGPL-3.0-or-later — see [third-party notices](Docs/THIRD_PARTY_NOTICES.md).
 
 
-## Arrangement and show controls (0.2.0)
+## Cue programming and show controls
 
-ProCue follows the presentation and arrangement selected in ProPresenter, including repeated groups in playlist-specific arrangements. New cues retain the playlist item and arrangement IDs. Large Back/Next buttons (⌘← / ⌘→) navigate enabled slides without wrapping. Display offers Workspace, Compact Show, Expanded Show, and Always on Top.
+ProCue follows the presentation and arrangement selected in ProPresenter, including repeated groups in playlist-specific arrangements. New cues retain the playlist item and arrangement IDs. Large Back/Next buttons (⌘← / ⌘→) navigate enabled slides without wrapping. The header offers Edit and Show mode buttons. Show opens the expanded layout, with Compact/Expand and an Always on Top pin. The gear toggles the settings panel in Edit mode.
 
 Version 2 show files retain arrangement context. Version 1 files remain readable, but their existing cues cannot infer which arrangement was intended; re-record old non-Master cues. The installed ProPresenter 22 API's playlist slide endpoint is required for playlist-aware triggering; older ProPresenter versions must be checked against their local API documentation.
+
+Manual cues use **Add Cue**: choose an existing/loaded presentation, slide number, and timecode, with an optional label. No slide is triggered by adding a cue. Cue lists have collapsible presentation/song sections; recurring songs get separate chronological sections. Both recording is the default and filters matching ProCue command echoes. Selection changes can move recording to the next song without re-arming.

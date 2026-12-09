@@ -59,8 +59,9 @@ import SwiftUI
 struct CheckForUpdatesButton: View {
     @ObservedObject var model: AppModel
     @ObservedObject var updater: UpdateController
+    var title = "Check for Updates…"
     var body: some View {
-        Button("Check for Updates…", action: updater.checkForUpdates)
+        Button(title, action: updater.checkForUpdates)
             .disabled(!updater.canCheckForUpdates || !model.updateTransportIsStopped || model.updateInProgress)
             .help("Stop timecode and cues before updating ProCue")
     }

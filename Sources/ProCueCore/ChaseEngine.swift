@@ -12,9 +12,10 @@ public struct ChaseEngine {
     private var fired = Set<UUID>()
     public let lossTimeout: TimeInterval = 0.25
     public init() {}
+    public func hasFired(_ id: UUID) -> Bool { fired.contains(id) }
 
     public mutating func arm(_ mode: Mode) -> Bool {
-        guard locked, currentFrame != nil else { return false }
+        guard mode != .idle else { return false }
         self.mode = mode; stopReason = nil; fired.removeAll()
         return true
     }
@@ -24,9 +25,15 @@ public struct ChaseEngine {
     public mutating func reset(_ reason: String? = nil) {
         stop(reason); currentFrame = nil; locked = false; stableFrames = 0; lastAdvance = nil
     }
+    /// Keep the operator's intent and already-fired cues across pauses or seeks.
+    /// Reacquisition establishes a new position; missed cues are never caught up.
+    public mutating func suspend(_ reason: String) {
+        currentFrame = nil; locked = false; stableFrames = 0; lastAdvance = nil
+        stopReason = reason
+    }
     public mutating func watchdog(now: TimeInterval) {
         guard let lastAdvance, now - lastAdvance >= lossTimeout else { return }
-        reset("Timecode stopped or was lost. Restore timecode, then arm again.")
+        suspend("Waiting for advancing timecode.")
     }
     public mutating func receive(frame: Int, now: TimeInterval, show: CueShow) -> [Cue] {
         watchdog(now: now)
@@ -38,12 +45,14 @@ public struct ChaseEngine {
         if delta == 0 { return [] }
         currentFrame = frame; lastAdvance = now
         guard (1...3).contains(delta) else {
-            locked = false; stableFrames = 1
-            stop("Timecode jumped or reversed. Locate before the next cue, then arm again.")
+            suspend("Timecode position changed. Waiting for a stable forward signal.")
+            currentFrame = frame; lastAdvance = now; stableFrames = 1
             return []
         }
+        let wasLocked = locked
         stableFrames += 1; locked = stableFrames >= 3
-        guard locked, mode == .follow else { return [] }
+        if locked { stopReason = nil }
+        guard wasLocked, locked, mode == .follow else { return [] }
         let due = show.sortedCues.filter {
             let effective = $0.frame + show.playbackOffsetFrames
             return $0.enabled && !fired.contains($0.id) && effective > previous && effective <= frame

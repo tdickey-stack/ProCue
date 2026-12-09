@@ -150,15 +150,63 @@ class ArrangementHandler(Handler):
         else: super().do_GET()
 
 
+class RecordingHandler(Handler):
+    """A persistent event stream, including echoes of ProCue's HTTP commands."""
+    position = 0
+    revision = 0
+    condition = threading.Condition()
+
+    def do_GET(self):
+        cls = type(self)
+        if self.path == "/fixture/reset":
+            with cls.condition:
+                cls.position = 0
+                cls.revision += 1
+                cls.condition.notify_all()
+            self.send_json({})
+        elif self.path == "/v1/presentation/active": self.send_json({"presentation": PRESENTATION})
+        elif self.path == "/v1/playlist/active": self.send_json({"presentation": None})
+        elif self.path == "/v1/presentation/slide_index": self.send_json(status(cls.position))
+        elif self.path.endswith("/trigger"):
+            with cls.condition:
+                cls.position = int(self.path.split("/")[-2])
+                cls.revision += 1
+                cls.condition.notify_all()
+            self.send_json({})
+        elif self.path == "/v1/presentation/slide_index?chunked=true":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            seen = -1
+            try:
+                while True:
+                    with cls.condition:
+                        cls.condition.wait_for(lambda: cls.revision != seen, timeout=0.1)
+                        if seen == cls.revision: continue
+                        seen = cls.revision
+                        value = status(cls.position)
+                    payload = (json.dumps(value) + "\r\n\r\n").encode()
+                    self.wfile.write(f"{len(payload):X}\r\n".encode() + payload + b"\r\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError): pass
+        else: super().do_GET()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port-file", type=Path, required=True)
     parser.add_argument("--tcp-port-file", type=Path)
+    parser.add_argument("--recording-port-file", type=Path)
     parser.add_argument("--arrangement-port-file", type=Path)
     parser.add_argument("--missing-presentation-port-file", type=Path)
     args = parser.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     args.port_file.write_text(str(server.server_port))
+    if args.recording_port_file:
+        recording_server = ThreadingHTTPServer(("127.0.0.1", 0), RecordingHandler)
+        args.recording_port_file.write_text(str(recording_server.server_port))
+        threading.Thread(target=recording_server.serve_forever, daemon=True).start()
     if args.arrangement_port_file:
         arrangement_server = ThreadingHTTPServer(("127.0.0.1", 0), ArrangementHandler)
         args.arrangement_port_file.write_text(str(arrangement_server.server_port))

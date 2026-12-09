@@ -43,11 +43,14 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
                 Divider()
                 Button("Save Show") { model.save() }.keyboardShortcut("s")
                 Button("Save Show As…") { model.save(as: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
+                Divider()
+                Button("Add Manual Cue…") { model.showingManualCue = true }.keyboardShortcut("a", modifiers: [.command, .shift]).disabled(model.isArmed || model.operationBlocked)
             }
             CommandMenu("Display") {
-                Picker("Layout", selection: $model.layout) {
-                    ForEach(DisplayLayout.allCases) { Text($0.rawValue).tag($0) }
-                }
+                Button("Edit Mode") { model.layout = .workspace }.keyboardShortcut("1")
+                Button("Show Mode") { model.layout = .expanded }.keyboardShortcut("2")
+                Toggle("Compact Show", isOn: Binding(get: { model.layout == .compact }, set: { model.layout = $0 ? .compact : .expanded }))
+                Toggle("Show Settings", isOn: $model.settingsVisible)
                 Divider()
                 Toggle("Always on Top", isOn: $model.alwaysOnTop)
             }
