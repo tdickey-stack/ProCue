@@ -4,9 +4,9 @@ Native macOS cue recording and playback against external SMPTE LTC or an interna
 
 ## Run
 
-Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.6.0 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
+Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.6.1 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
 
-Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.6.0-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
+Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.6.1-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
 
 For a first look, choose **Help → Open Rehearsal Demo**, **Start Clock**, then **Follow Timecode**. The demo uses simulated timecode and forcibly disables live commands. It does not test audio decoding or Dante routing.
 
@@ -103,7 +103,9 @@ Run `Scripts/test.sh` for the automated checks; keep the actual Dante/Playback r
 
 ## Cue programming and show controls
 
-ProCue follows the presentation and arrangement selected in ProPresenter, including repeated groups in playlist-specific arrangements. New cues retain the playlist item and arrangement IDs. Large Back/Next buttons (⌘← / ⌘→) navigate enabled slides without wrapping. The header offers Edit and Show mode buttons. Show opens the expanded layout, with Compact/Expand and an Always on Top pin. The gear toggles the settings panel in Edit mode.
+ProCue follows the presentation and arrangement selected in ProPresenter, including repeated groups in playlist-specific arrangements. New cues retain the playlist item and arrangement IDs. Large Back/Next buttons (⌘← / ⌘→) navigate enabled slides without wrapping. The header offers Edit and Show mode buttons. Show opens the expanded layout, with Compact/Expand and an Always on Top pin. The gear toggles the settings panel in Edit mode. Compact Show opens at 400 × 250 points and can shrink to 360 × 230, keeping timecode, countdown, output mode, and Take Over together.
+
+Dry Run gives the Edit transport panel and both Show layouts an orange background with a prominent **DRY RUN · NO OUTPUT** banner. **Go Live** is beside the timecode display in every layout; **Enable Dry Run** switches back. Stop Record/Follow before changing output mode. The demo always stays in Dry Run, and each launch starts in Dry Run.
 
 Version 2 show files retain arrangement context. Version 1 files remain readable, but their existing cues cannot infer which arrangement was intended; re-record old non-Master cues. The installed ProPresenter 22 API's playlist slide endpoint is required for playlist-aware triggering; older ProPresenter versions must be checked against their local API documentation.
 

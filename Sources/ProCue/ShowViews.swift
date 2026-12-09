@@ -8,14 +8,14 @@ enum DisplayLayout: String, CaseIterable, Identifiable {
     var minimumSize: NSSize {
         switch self {
         case .workspace: NSSize(width: 1140, height: 800)
-        case .compact: NSSize(width: 440, height: 330)
+        case .compact: NSSize(width: 360, height: 230)
         case .expanded: NSSize(width: 690, height: 650)
         }
     }
     var initialSize: NSSize {
         switch self {
         case .workspace: NSSize(width: 1320, height: 900)
-        case .compact: NSSize(width: 480, height: 355)
+        case .compact: NSSize(width: 400, height: 250)
         case .expanded: NSSize(width: 780, height: 720)
         }
     }
@@ -110,72 +110,88 @@ struct ShowView: View {
     private var compact: Bool { model.layout == .compact }
     private var stateColor: Color { model.waitingForTimecode ? .orange : model.mode == .record ? .red : model.locked ? .mint : .orange }
     var body: some View {
-        VStack(spacing: compact ? 8 : 15) {
-            HStack(spacing: 8) {
-                ModeButtons(model: model, compact: compact)
-                ShowLockButton(model: model)
-                Spacer()
-                Button { model.layout = compact ? .expanded : .compact } label: {
-                    Label(compact ? "Expand" : "Compact", systemImage: compact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
-                }.help(compact ? "Expanded Show" : "Compact Show")
-                Button { model.alwaysOnTop.toggle() } label: { Image(systemName: model.alwaysOnTop ? "pin.fill" : "pin") }
-                    .help("Always on Top").accessibilityLabel(model.alwaysOnTop ? "Always on Top on" : "Always on Top off")
-                    .tint(model.alwaysOnTop ? .mint : .secondary)
-            }.buttonStyle(.borderless)
-            HStack(spacing: 8) {
-                Circle().fill(stateColor).frame(width: 7, height: 7)
-                Text(model.mode == .idle && !model.manualTakeoverActive ? model.timecodeState : model.transportLabel)
-                    .font(.system(size: 10, weight: .bold)).tracking(0.6)
-                Spacer()
-            }.buttonStyle(.borderless)
-            Text(model.clockText)
-                .font(.system(size: compact ? 43 : 64, weight: .medium, design: .monospaced))
-                .monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
-                .foregroundStyle(model.locked ? .white : .white.opacity(0.4))
-                .accessibilityLabel("Timecode \(model.clockText)")
-            HStack {
-                Text(model.show.rate.title)
-                Spacer()
-                Text(model.simulation ? "SIMULATED · DRY RUN" : model.dryRun ? "DRY RUN" : "LIVE OUTPUT")
-                    .foregroundStyle(model.dryRun || model.simulation ? .orange : .mint)
-                Circle().fill(model.connected || model.simulation ? .mint : .orange).frame(width: 6, height: 6)
-            }.font(.system(size: 9, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
-            if compact {
-                HStack {
-                    NextCueDisplay(model: model, compact: true)
-                    Spacer(minLength: 8)
-                    if model.usesInternalClock {
-                        Button(model.clockRunning ? "Pause" : "Start Clock") { model.toggleClock() }.disabled(model.operationBlocked)
-                    }
-                    Button("Stop", action: { model.stop() }).keyboardShortcut(.escape, modifiers: [])
-                        .tint(.red).buttonStyle(.bordered)
+        Group {
+            if compact { compactBody }
+            else { expandedBody }
+        }
+        .padding(compact ? 10 : 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(TransportBackground(dryRun: model.outputSuppressed))
+    }
+    private var header: some View {
+        HStack(spacing: 8) {
+            ModeButtons(model: model, compact: compact)
+            ShowLockButton(model: model)
+            Spacer()
+            Button { model.layout = compact ? .expanded : .compact } label: {
+                Label(compact ? "Expand" : "Compact", systemImage: compact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
+                    .font(.system(size: compact ? 11 : 13))
+            }.help(compact ? "Expanded Show" : "Compact Show")
+            Button { model.alwaysOnTop.toggle() } label: { Image(systemName: model.alwaysOnTop ? "pin.fill" : "pin") }
+                .help("Always on Top").accessibilityLabel(model.alwaysOnTop ? "Always on Top on" : "Always on Top off")
+                .tint(model.alwaysOnTop ? .mint : .secondary)
+        }.buttonStyle(.borderless)
+    }
+    private var clock: some View {
+        Text(model.clockText)
+            .font(.system(size: compact ? 40 : 64, weight: .medium, design: .monospaced))
+            .monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
+            .foregroundStyle(model.locked ? .white : .white.opacity(model.outputSuppressed ? 0.75 : 0.4))
+            .accessibilityLabel("Timecode \(model.clockText)")
+    }
+    private var statusStrip: some View {
+        HStack(spacing: 7) {
+            Circle().fill(stateColor).frame(width: 6, height: 6)
+            Text(model.mode == .idle && !model.manualTakeoverActive ? model.timecodeState : model.transportLabel)
+                .fontWeight(.bold).lineLimit(1)
+            Spacer(minLength: 4)
+            Text(model.show.rate.title)
+            Circle().fill(model.connected || model.simulation ? .mint : .orange).frame(width: 5, height: 5)
+        }.font(.system(size: compact ? 9 : 10)).help(model.status)
+    }
+    private var compactBody: some View {
+        VStack(spacing: 6) {
+            header
+            OutputModeControl(model: model, compact: true)
+            clock.frame(maxWidth: .infinity)
+            statusStrip
+            NextCueDisplay(model: model, compact: true)
+            HStack(spacing: 6) {
+                TakeOverButton(model: model, compact: true)
+                Spacer(minLength: 0)
+                if model.manualTakeoverActive {
+                    Button("Enable ProCue") { model.enableAutomation() }
+                } else if model.recordingOverlap != nil {
+                    Button("Review Overlap") { model.layout = .expanded }.tint(.orange)
                 }
-                HStack {
-                    TakeOverButton(model: model, compact: true)
-                    Spacer()
-                    if model.manualTakeoverActive {
-                        Button("Enable ProCue") { model.enableAutomation() }
-                    } else if model.recordingOverlap != nil {
-                        Button("Review Overlap") { model.layout = .expanded }.tint(.orange)
-                    }
+                if model.usesInternalClock {
+                    Button(model.clockRunning ? "Pause" : "Start Clock") { model.toggleClock() }.disabled(model.operationBlocked)
                 }
-                Text(model.status).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
-            } else {
-                HStack(spacing: 10) {
-                    Button { model.arm(.record) } label: { Label(model.recordButtonTitle, systemImage: "record.circle") }
-                        .disabled(!model.canRecord || model.isArmed).tint(.red)
-                    Button { model.arm(.follow) } label: { Label(model.followButtonTitle, systemImage: "play.fill") }
-                        .disabled(!model.canFollow || model.isArmed)
-                    Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }.keyboardShortcut(.escape, modifiers: [])
-                    TakeOverButton(model: model)
-                    if model.usesInternalClock {
-                        Button(model.clockRunning ? "Pause Clock" : "Start Clock") { model.toggleClock() }.disabled(model.operationBlocked)
-                    }
-                    Spacer()
-                    Text("\(model.show.cues.count) cues").foregroundStyle(.secondary)
-                }.buttonStyle(.bordered).controlSize(.large)
-                LiveTransportNotice(model: model)
-                if model.recordingOverlap == nil {
+                Button("Stop", action: { model.stop() }).keyboardShortcut(.escape, modifiers: [])
+            }.controlSize(.small).font(.system(size: 11))
+        }
+    }
+    private var expandedBody: some View {
+        VStack(spacing: 12) {
+            header
+            OutputModeControl(model: model)
+            statusStrip
+            clock
+            HStack(spacing: 10) {
+                Button { model.arm(.record) } label: { Label(model.recordButtonTitle, systemImage: "record.circle") }
+                    .disabled(!model.canRecord || model.isArmed).tint(.red)
+                Button { model.arm(.follow) } label: { Label(model.followButtonTitle, systemImage: "play.fill") }
+                    .disabled(!model.canFollow || model.isArmed)
+                Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }.keyboardShortcut(.escape, modifiers: [])
+                TakeOverButton(model: model)
+                if model.usesInternalClock {
+                    Button(model.clockRunning ? "Pause Clock" : "Start Clock") { model.toggleClock() }.disabled(model.operationBlocked)
+                }
+                Spacer()
+                Text("\(model.show.cues.count) cues").foregroundStyle(.secondary)
+            }.buttonStyle(.bordered).controlSize(.large)
+            LiveTransportNotice(model: model)
+            if model.recordingOverlap == nil {
                 NextCueDisplay(model: model)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -185,15 +201,11 @@ struct ShowView: View {
                     }.font(.system(size: 11, weight: .semibold))
                     SlideTransport(model: model)
                 }
-                }
-                Divider()
-                HStack { Text("Cue list").font(.headline); Spacer(); AutoFollowListToggle(model: model) }
-                GroupedCueList(model: model)
-                Text(model.status).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
             }
+            Divider()
+            HStack { Text("Cue list").font(.headline); Spacer(); AutoFollowListToggle(model: model) }
+            GroupedCueList(model: model)
+            Text(model.status).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
         }
-        .padding(compact ? 14 : 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color(red: 0.055, green: 0.065, blue: 0.085))
     }
 }

@@ -90,6 +90,7 @@ struct ContentView: View {
     }
     private var clockPanel: some View {
         VStack(spacing: 12) {
+            OutputModeControl(model: model)
             HStack {
                 badge(model.timecodeHeading, color: model.usesInternalClock ? .orange : accent)
                 Spacer()
@@ -122,13 +123,9 @@ struct ContentView: View {
             }.buttonStyle(.borderedProminent).controlSize(.large)
             LiveTransportNotice(model: model)
             NextCueDisplay(model: model)
-            HStack(spacing: 8) {
-                Image(systemName: model.dryRun || model.simulation ? "eye" : "bolt.fill")
-                Text(model.dryRun || model.simulation ? "DRY RUN · Slide commands stay inside ProCue" : "LIVE OUTPUT · ProCue controls ProPresenter")
-                    .font(.system(size: 10, weight: .semibold)).tracking(0.4)
-                Spacer()
-            }.foregroundStyle(model.dryRun || model.simulation ? .orange : mint)
-        }.padding(16).background(panel, in: RoundedRectangle(cornerRadius: 12))
+        }.padding(16)
+            .background { TransportBackground(dryRun: model.outputSuppressed, live: panel).clipShape(RoundedRectangle(cornerRadius: 12)) }
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(model.outputSuppressed ? Color.orange : .clear, lineWidth: 2).allowsHitTesting(false) }
     }
     private var cueList: some View {
         VStack(spacing: 10) {
@@ -288,7 +285,6 @@ struct ContentView: View {
                     if model.recordSource.includesProCue {
                         Text("Use the large Back / Next buttons or ⌘← / ⌘→. Each press records the current timecode frame once LTC is locked. Both mode also records clicks in ProPresenter without duplicating your ProCue presses.").font(.system(size: 10)).foregroundStyle(.secondary)
                     }
-                    Toggle("Dry run", isOn: Binding(get: { model.dryRun }, set: model.setDryRun)).disabled(model.isArmed || model.simulation || model.operationBlocked)
                     Text("Dry run suppresses commands from ProCue. Clicks inside ProPresenter still control its output.").font(.system(size: 10)).foregroundStyle(.secondary)
                     HStack {
                         Text("Playback offset").font(.system(size: 11))

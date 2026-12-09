@@ -75,6 +75,8 @@ struct LogEntry: Identifiable {
     @Published var persistenceError = false
     lazy var updater = UpdateController(model: self)
     var operationBlocked: Bool { busy || updateInProgress }
+    var outputSuppressed: Bool { dryRun || simulation }
+    var canChangeOutputMode: Bool { !isArmed && !simulation && !operationBlocked }
     var updateTransportIsStopped: Bool { !busy && !isArmed && !inputRunning && !clockRunning }
 
     func saveRecoveryForUpdate() throws {
@@ -799,7 +801,7 @@ struct LogEntry: Identifiable {
         stopInput(); simulation = false; presentation = nil; currentSlideIndex = nil; selectionReady = false; status = "Rehearsal ended. Open your show and select an LTC input."
     }
     func setDryRun(_ enabled: Bool) {
-        guard !isArmed, !simulation else { return }
+        guard canChangeOutputMode else { return }
         stop(enabled ? "Dry run enabled. No slide commands will be sent." : "Live output enabled. ProCue will send slide commands.")
         dryRun = enabled
     }
