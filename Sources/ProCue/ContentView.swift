@@ -303,6 +303,9 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     sectionLabel("03", "Recording & output")
                     Picker("Record using", selection: $model.recordSource) { ForEach(RecordSource.allCases) { Text($0.rawValue).tag($0) } }.labelsHidden().disabled(!model.canEditShow)
+                    Toggle("Record starting slide", isOn: $model.recordStartingSlide).disabled(!model.canEditShow)
+                    Text("Adds the selected arrangement’s first enabled slide at the first verified incoming timestamp, once per song per take. Does not trigger ProPresenter. Early slide changes are held while LTC locks.")
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
                     if model.recordSource.includesProPresenter {
                         Text(model.streamReady ? "Slide-change events connected. Repeated clicks on the same active slide may not produce an event." : "Connect ProPresenter to receive slide-change events.").font(.system(size: 10)).foregroundStyle(.secondary)
                     }
@@ -317,6 +320,10 @@ struct ContentView: View {
                         Text("fr").font(.system(size: 10)).foregroundStyle(.secondary)
                     }.disabled(!model.canEditShow)
                     Text("Negative = earlier · Positive = later").font(.system(size: 10)).foregroundStyle(.secondary)
+                    if model.show.zeroLimitedCueCount > 0 {
+                        Text("\(model.show.zeroLimitedCueCount) opening cue(s) limited to 00:00:00:00. They run after LTC locks; firing earlier requires timecode pre-roll.")
+                            .font(.system(size: 10)).foregroundStyle(.orange)
+                    }
                 }
             }.padding(20)
         }.background(panel.opacity(0.35))

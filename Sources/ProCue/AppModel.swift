@@ -72,6 +72,7 @@ struct LogEntry: Identifiable {
         didSet { UserDefaults.standard.set(alwaysOnTop, forKey: "alwaysOnTop") }
     }
     @Published var recordSource: RecordSource = .both
+    @Published var recordStartingSlide = true
     @Published var dryRun = true
     @Published var simulation = false
     @Published var simulatedRunning = false
@@ -117,6 +118,11 @@ struct LogEntry: Identifiable {
     private var sessionID = UUID()
     private var transportID = UUID()
     private var recordingUndoID = UUID()
+    private var recordingClock = RecordingClockBuffer()
+    private var bufferedRecording: [BufferedRecordingAction] = []
+    private var recordingStartTask: Task<Void, Never>?
+    private var recordedStartingSongs = Set<RecordingSongIdentity>()
+    private var lastStartupForDedup: (target: SlideTarget, segmentID: UUID)?
     private var lastPosition: SlideStatus.Position?
     private var pending: [(Cue, TimeInterval)] = []
     private var overruns: UInt32 = 0
@@ -186,6 +192,7 @@ struct LogEntry: Identifiable {
     private var sourceReadyToArm: Bool { usesInternalClock || inputRunning }
     var canRecord: Bool {
         sourceReadyToArm && !manualTakeoverActive && !showLocked && !operationBlocked && !persistenceError && (simulation || connected) &&
+        (!recordStartingSlide || simulation || (selectionReady && presentation != nil)) &&
         (simulation || (recordSource.includesProPresenter ? streamReady : selectionReady && presentation != nil))
     }
     var canNavigateSlides: Bool {
@@ -223,6 +230,7 @@ struct LogEntry: Identifiable {
         let now = pc_host_seconds()
         if internalClockRunning {
             internalClock.pause(now: now, rate: show.rate)
+            clearRecordingSignal()
             suspendTimecode("Internal clock paused.")
             internalClockRunning = false; locked = false
             if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
@@ -249,7 +257,7 @@ struct LogEntry: Identifiable {
     }
     func locateBeforeFirstCue() {
         guard let first = sortedCues.first(where: \.enabled) else { return }
-        let frame = max(0, first.frame + show.playbackOffsetFrames - Int((5 * show.rate.fps).rounded()))
+        let frame = max(0, show.playbackFrame(for: first) - Int((5 * show.rate.fps).rounded()))
         internalStartText = Timecode(frameNumber: frame, rate: show.rate).description
         locateInternalClock()
     }
@@ -308,6 +316,7 @@ struct LogEntry: Identifiable {
     }
     func stop(_ reason: String = "Stopped. All pending cues cancelled.") {
         cancelPendingOutput()
+        clearRecordingSignal(); recordedStartingSongs.removeAll()
         recordingOverlap = nil
         engine.stop(reason); mode = .idle; status = reason
         log(reason)
@@ -350,6 +359,11 @@ struct LogEntry: Identifiable {
             recordingUndoID = UUID()
             recordingRanges.begin(show: show)
             if engine.locked, let frame = engine.currentFrame { reviewRecordingRange(at: frame) }
+            clearRecordingSignal(); recordedStartingSongs.removeAll()
+            if engine.locked, let frame = engine.currentFrame {
+                trackRecordingClock(RecordingClockSample(hostTime: pc_host_seconds(), value: .internalFrame(frame, show.rate)), verifiedRate: show.rate)
+                flushBufferedRecording()
+            }
         }
         status = transportStatus
         log(status)
@@ -410,6 +424,7 @@ struct LogEntry: Identifiable {
         recordingRanges.approve(overlap); recordingOverlap = nil
         log("Additional take allowed for \(overlap.song). Existing cues preserved.")
         if let frame = engine.currentFrame { reviewRecordingRange(at: frame) }
+        flushBufferedRecording()
     }
     private func cancelPendingOutput() {
         transportID = UUID(); outputTask?.cancel(); outputTask = nil; pending.removeAll()
@@ -422,7 +437,7 @@ struct LogEntry: Identifiable {
     private func checkTimecodeFreshness() {
         let wasLocked = engine.locked
         engine.watchdog(now: pc_host_seconds())
-        if wasLocked && !engine.locked { cancelPendingOutput() }
+        if wasLocked && !engine.locked { cancelPendingOutput(); clearRecordingSignal() }
     }
     private var transportStatus: String {
         if manualTakeoverActive { return "Manual takeover active. ProCue sends no cues. Enable ProCue to resume Follow automatically." }
@@ -441,12 +456,14 @@ struct LogEntry: Identifiable {
             let frame = simulationBase + Int((now - simulationStart) * show.rate.fps)
             if frame != lastSimFrame {
                 lastSimFrame = frame
+                trackRecordingClock(RecordingClockSample(hostTime: now, value: .internalFrame(frame % show.rate.framesPerDay, show.rate)), verifiedRate: show.rate)
                 accept(frame: frame % show.rate.framesPerDay, at: now)
             }
         } else if internalClockRunning {
             let frame = internalClock.frame(now: now, rate: show.rate)
             if frame != lastInternalFrame {
                 lastInternalFrame = frame
+                trackRecordingClock(RecordingClockSample(hostTime: now, value: .internalFrame(frame, show.rate)), verifiedRate: show.rate)
                 accept(frame: frame, at: now)
             }
         } else if inputRunning {
@@ -461,43 +478,7 @@ struct LogEntry: Identifiable {
             }
             var frame = PCFrame()
             while pc_input_read(audio, &frame) != 0 {
-                guard now - frame.hostSeconds < 0.15 else {
-                    rateDetector.reset(); detectedRate = nil
-                    engine.reset("Timecode processing fell behind. Re-arm after the Mac recovers."); continue
-                }
-                if let previous = lastLTCReceived, frame.hostSeconds - previous > engine.lossTimeout {
-                    rateDetector.reset(preservingRate: true); detectedRate = nil
-                }
-                lastLTCReceived = frame.hostSeconds
-                guard frame.reverse == 0 else {
-                    rateDetector.reset(); detectedRate = nil
-                    suspendTimecode("Waiting for forward LTC."); continue
-                }
-                let detected = rateDetector.observe(sampleStart: frame.sampleStart, sampleEnd: frame.sampleEnd,
-                                                    sampleRate: frame.sampleRate, dropFrame: frame.dropFrame != 0)
-                if detectedRate != detected { detectedRate = detected }
-                guard let detected else {
-                    rateSamples = 0
-                    suspendTimecode("Verifying LTC rate… waiting for steady timecode.")
-                    continue
-                }
-                if autoDetectRate, !showLocked, show.cues.isEmpty, show.rate != detected {
-                    suspendTimecode("Detected \(detected.title). Acquiring timecode…")
-                    clearShowHistory(); show.rate = detected; changed()
-                }
-                guard detected == show.rate.ltcRate,
-                      let number = try? show.rate.frameNumberFromLTC(hours: Int(frame.hours), minutes: Int(frame.minutes), seconds: Int(frame.seconds), frames: Int(frame.frames)) else {
-                    rateSamples = 0
-                    suspendTimecode("Incoming LTC is \(detected.title); this show needs \(show.rate.ltcRate.title). Waiting for the matching rate.")
-                    continue
-                }
-                rateSamples += 1
-                if rateSamples >= 3 {
-                    accept(frame: number, at: frame.hostSeconds)
-                    if engine.locked, engine.mode == .idle, engine.stopReason?.hasPrefix("Verifying LTC") == true {
-                        engine.stop("LTC locked at \(detected.title). Ready to record or follow.")
-                    }
-                }
+                receiveLTCFrame(frame, now: now)
             }
         }
         checkTimecodeFreshness()
@@ -522,11 +503,55 @@ struct LogEntry: Identifiable {
             if status != message { status = message }
         }
     }
+    /// Shared by the audio input and deterministic decoder/integration checks.
+    func receiveLTCFrame(_ frame: PCFrame, now: Double) {
+        guard now - frame.hostSeconds < 0.15 else {
+            rateDetector.reset(); detectedRate = nil; clearRecordingSignal()
+            engine.reset("Timecode processing fell behind. Re-arm after the Mac recovers."); return
+        }
+        if let previous = lastLTCReceived, frame.hostSeconds - previous > engine.lossTimeout {
+            rateDetector.reset(preservingRate: true); detectedRate = nil
+        }
+        lastLTCReceived = frame.hostSeconds
+        guard frame.reverse == 0 else {
+            rateDetector.reset(); detectedRate = nil; clearRecordingSignal()
+            suspendTimecode("Waiting for forward LTC."); return
+        }
+        let generation = rateDetector.generation
+        let detected = rateDetector.observe(sampleStart: frame.sampleStart, sampleEnd: frame.sampleEnd,
+                                            sampleRate: frame.sampleRate, dropFrame: frame.dropFrame != 0)
+        if rateDetector.generation != generation { clearRecordingSignal() }
+        if detectedRate != detected { detectedRate = detected }
+        let sample = RecordingClockSample(hostTime: frame.hostSeconds, value: .ltc(hours: Int(frame.hours), minutes: Int(frame.minutes),
+            seconds: Int(frame.seconds), frames: Int(frame.frames), drop: frame.dropFrame != 0))
+        trackRecordingClock(sample, verifiedRate: detected == show.rate.ltcRate ? show.rate : nil)
+        guard let detected else {
+            rateSamples = 0; suspendTimecode("Verifying LTC rate… waiting for steady timecode."); return
+        }
+        if autoDetectRate, !showLocked, show.cues.isEmpty, show.rate != detected {
+            suspendTimecode("Detected \(detected.title). Acquiring timecode…")
+            clearShowHistory(); show.rate = detected; changed()
+        }
+        guard detected == show.rate.ltcRate, let number = sample.frame(at: show.rate) else {
+            rateSamples = 0; clearRecordingSignal()
+            suspendTimecode("Incoming LTC is \(detected.title); this show needs \(show.rate.ltcRate.title). Waiting for the matching rate."); return
+        }
+        rateSamples += 1
+        if rateSamples >= 3 {
+            accept(frame: number, at: frame.hostSeconds)
+            if engine.locked, engine.mode == .idle, engine.stopReason?.hasPrefix("Verifying LTC") == true {
+                engine.stop("LTC locked at \(detected.title). Ready to record or follow.")
+            }
+        }
+    }
     private func accept(frame: Int, at now: Double) {
         let wasLocked = engine.locked
         let cues = engine.receive(frame: frame, now: now, show: show)
         if wasLocked && !engine.locked { cancelPendingOutput() }
-        if engine.locked, engine.mode == .record { reviewRecordingRange(at: frame) }
+        if engine.locked, engine.mode == .record {
+            reviewRecordingRange(at: frame)
+            flushBufferedRecording()
+        }
         for cue in cues { enqueue(cue, at: now) }
     }
 
@@ -618,9 +643,12 @@ struct LogEntry: Identifiable {
         checkTimecodeFreshness()
         let now = pc_host_seconds()
         let echo = recordingEchoes.consume(presentationID: position.presentation_id.uuid, slideIndex: position.index, at: now)
-        let recording = wasReady && position != previous && engine.mode == .record && engine.locked &&
+        let sample = recordingClock.sample(at: now)
+        let segmentID = recordingClock.segmentID
+        let duringAcquisition = !engine.locked
+        let takeID = recordingUndoID
+        let recording = wasReady && position != previous && engine.mode == .record && sample != nil && recordingOverlap == nil &&
             recordSource.includesProPresenter && !simulation && !echo
-        let receivedFrame = engine.currentFrame
         let recordingToken = transportID
         if echo { return }
         guard recording || (outputTask == nil && !simulation) else { return }
@@ -628,18 +656,23 @@ struct LogEntry: Identifiable {
         do {
             let active = try await client.activePresentation()
             let latest = try await client.status()
-            guard token == sessionID, recordingToken == transportID else { return }
+            guard token == sessionID,
+                  recording ? (takeID == recordingUndoID && engine.mode == .record && segmentID == recordingClock.segmentID) : recordingToken == transportID else { return }
             guard active.id.uuid == position.presentation_id.uuid, latest.presentation_index == position else {
                 if recording { throw ProCueError.api("ProPresenter advanced before its arrangement could be verified. Recording stopped; retry this section.") }
                 return
             }
             if let presentation, active.hasSameSelection(as: presentation) { currentSlideIndex = position.index }
-            if recording, let receivedFrame {
+            if recording, let sample {
                 let target = try active.target(at: position.index)
-                capture(target: target, label: active.slides[position.index].title, frame: receivedFrame)
+                guard bufferedRecording.count < 128 else { stop("Too many slide changes are waiting for timecode verification. Re-arm after checking LTC."); return }
+                bufferedRecording.append(BufferedRecordingAction(target: target, label: active.slides[position.index].title,
+                    sample: sample, segmentID: segmentID, isStartingSlide: false, arrivedDuringAcquisition: duringAcquisition))
+                if duringAcquisition { log("Holding slide \(position.index + 1) until LTC is verified.") }
+                flushBufferedRecording()
             }
         } catch {
-            guard token == sessionID, recordingToken == transportID else { return }
+            guard token == sessionID, recording ? (takeID == recordingUndoID && engine.mode == .record) : recordingToken == transportID else { return }
             if recording { stop("Could not verify the recorded slide's arrangement."); fail(error) }
         }
     }
@@ -683,6 +716,77 @@ struct LogEntry: Identifiable {
         currentSlideIndex = slide.index
         let cue = Cue(label: slide.title, frame: engine.currentFrame ?? 0, target: target)
         enqueue(cue, at: pc_host_seconds())
+    }
+    private func clearRecordingSignal() {
+        recordingStartTask?.cancel(); recordingStartTask = nil
+        recordingClock.reset(); bufferedRecording.removeAll(); lastStartupForDedup = nil
+    }
+    private func trackRecordingClock(_ sample: RecordingClockSample, verifiedRate: FrameRate?) {
+        guard engine.mode == .record else { return }
+        let newSegment = recordingClock.append(sample, verifiedRate: verifiedRate)
+        guard newSegment else { return }
+        if !bufferedRecording.isEmpty { log("Discarded unverified recording events after a timecode interruption or seek.") }
+        recordingStartTask?.cancel(); recordingStartTask = nil
+        bufferedRecording.removeAll(); lastStartupForDedup = nil
+        guard recordStartingSlide else { return }
+        let segmentID = recordingClock.segmentID, takeID = recordingUndoID
+        if let client, !simulation {
+            // Selection polling can lag a song change. Snapshot the actual focused
+            // arrangement now, then retain it even if the operator browses elsewhere.
+            recordingStartTask = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let selected = try await client.focusedPresentation()
+                    guard !Task.isCancelled, self.engine.mode == .record, takeID == self.recordingUndoID,
+                          segmentID == self.recordingClock.segmentID else { return }
+                    self.recordingStartTask = nil
+                    self.prepareStartingSlide(selected, sample: sample)
+                    self.flushBufferedRecording()
+                } catch {
+                    guard !Task.isCancelled, self.engine.mode == .record, takeID == self.recordingUndoID,
+                          segmentID == self.recordingClock.segmentID else { return }
+                    self.recordingStartTask = nil
+                    self.stop("Could not verify the starting slide. Reload the selected presentation and arm again."); self.fail(error)
+                }
+            }
+        } else if let presentation { prepareStartingSlide(presentation, sample: sample) }
+    }
+    private func prepareStartingSlide(_ presentation: Presentation, sample: RecordingClockSample) {
+        guard let first = presentation.slides.first(where: \.enabled), let target = try? presentation.target(at: first.index),
+              !recordedStartingSongs.contains(RecordingSongIdentity(target)) else { return }
+        bufferedRecording.insert(BufferedRecordingAction(target: target, label: first.title, sample: sample,
+            segmentID: recordingClock.segmentID, isStartingSlide: true, arrivedDuringAcquisition: true), at: 0)
+        log("Starting slide ready: \(presentation.id.name) · \(presentation.arrangementName). Waiting for verified timecode.")
+    }
+    private func flushBufferedRecording() {
+        guard engine.mode == .record, engine.locked, recordingStartTask == nil, !bufferedRecording.isEmpty else { return }
+        // Resolve labels only after rate and forward continuity are established.
+        // Freeze the result before an overlap confirmation can pause recording.
+        bufferedRecording = bufferedRecording.compactMap { action in
+            guard action.segmentID == recordingClock.segmentID else { return nil }
+            var resolved = action
+            if resolved.frame == nil {
+                resolved.frame = action.isStartingSlide ? recordingClock.firstVerified(at: show.rate)?.frame : recordingClock.resolve(action.sample, at: show.rate)
+            }
+            if resolved.frame == nil { log("Discarded a recording event outside the verified forward timecode segment."); return nil }
+            return resolved
+        }
+        guard recordingOverlap == nil else { return }
+        while let action = bufferedRecording.first, let frame = action.frame {
+            // A first-slide click during startup confirms the automatic opening cue;
+            // it must not schedule the opening slide's actions twice.
+            if !action.isStartingSlide, action.arrivedDuringAcquisition,
+               let initial = lastStartupForDedup, initial.segmentID == action.segmentID, initial.target == action.target {
+                bufferedRecording.removeFirst(); continue
+            }
+            guard capture(target: action.target, label: action.label, frame: frame) else { return }
+            bufferedRecording.removeFirst()
+            if action.isStartingSlide {
+                recordedStartingSongs.insert(RecordingSongIdentity(action.target))
+                lastStartupForDedup = (action.target, action.segmentID)
+                log("Recorded starting slide at \(Timecode(frameNumber: frame, rate: show.rate).description); no extra slide trigger was sent.")
+            } else { lastStartupForDedup = nil }
+        }
     }
     @discardableResult private func capture(target: SlideTarget, label: String, frame capturedFrame: Int? = nil) -> Bool {
         checkTimecodeFreshness()
@@ -842,7 +946,7 @@ struct LogEntry: Identifiable {
     }
     func toggleSimulation() {
         guard simulation else { return }
-        if simulatedRunning { simulationBase = engine.currentFrame ?? simulationBase; suspendTimecode("Rehearsal clock paused."); simulatedRunning = false; locked = false }
+        if simulatedRunning { simulationBase = engine.currentFrame ?? simulationBase; clearRecordingSignal(); suspendTimecode("Rehearsal clock paused."); simulatedRunning = false; locked = false }
         else { simulationStart = pc_host_seconds(); lastSimFrame = nil; simulatedRunning = true }
     }
     func rewindSimulation() {

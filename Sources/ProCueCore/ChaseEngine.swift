@@ -65,7 +65,7 @@ public struct ChaseEngine {
         }
         guard wasLocked else { return [] }
         let due = show.sortedCues.filter {
-            let effective = $0.frame + show.playbackOffsetFrames
+            let effective = show.playbackFrame(for: $0)
             return $0.enabled && !fired.contains($0.id) && effective > previous && effective <= frame
         }
         fired.formUnion(due.map(\.id))

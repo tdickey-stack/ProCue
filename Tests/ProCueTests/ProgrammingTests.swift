@@ -92,22 +92,22 @@ struct ProgrammingTests {
         try await waitFor { model.locked }
         model.triggerSlide(presentation.slides[2])
         try await Task.sleep(nanoseconds: 200_000_000)
-        #expect(model.show.cues.map(\.target.slideIndex) == [2]) // Own echo not recorded twice.
+        #expect(model.show.cues.map(\.target.slideIndex) == [0, 2]) // Opening cue plus one button press; echo not duplicated.
         try await fixture.trigger(presentation.target(at: 0))
-        try await waitFor { model.show.cues.count == 2 }
-        #expect(model.show.cues.map(\.target.slideIndex) == [2, 0])
+        try await waitFor { model.show.cues.count == 3 }
+        #expect(model.show.cues.map(\.target.slideIndex) == [0, 2, 0])
         model.toggleClock()
         #expect(model.isArmed && model.waitingForTimecode)
         try await fixture.trigger(presentation.target(at: 1))
         try await Task.sleep(nanoseconds: 100_000_000)
-        #expect(model.show.cues.count == 2)
+        #expect(model.show.cues.count == 3)
         model.toggleClock()
         try await waitFor { model.locked }
         try await fixture.trigger(presentation.target(at: 2))
-        try await waitFor { model.show.cues.count == 3 }
+        try await waitFor { model.show.cues.count == 4 }
         model.stop()
         #expect(!model.isArmed)
-        #expect(model.show.cues.map(\.target.slideIndex) == [2, 0, 2])
+        #expect(model.show.cues.map(\.target.slideIndex) == [0, 2, 0, 2])
         #expect(model.errorMessage == nil)
         let recorded = model.show
         #expect(model.editHistory.undoEntries.count == 1 && model.undoTitle == "Undo Record Cues")
@@ -161,14 +161,15 @@ struct ProgrammingTests {
         #expect(model.show.cues == original)
         model.allowRecordingOverlap()
         #expect(model.recordingOverlap == nil && model.canNavigateSlides)
+        #expect(model.show.cues.count == 3 && model.show.cues[2].frame == 0) // Original opening timestamp survives approval.
         model.triggerSlide(presentation.slides[2])
-        try await waitFor { model.show.cues.count == 3 }
+        try await waitFor { model.show.cues.count == 4 }
         try await Task.sleep(nanoseconds: 120_000_000)
-        #expect(Array(model.show.cues.prefix(2)) == original && model.show.cues.count == 3)
+        #expect(Array(model.show.cues.prefix(2)) == original && model.show.cues.count == 4)
         model.setShowLocked(true)
         #expect(!model.isArmed && model.recordingOverlap == nil)
         try await fixture.trigger(presentation.target(at: 0))
         try await Task.sleep(nanoseconds: 120_000_000)
-        #expect(model.show.cues.count == 3)
+        #expect(model.show.cues.count == 4)
     }
 }

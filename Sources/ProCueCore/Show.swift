@@ -38,6 +38,11 @@ public struct CueShow: Codable, Equatable, Sendable {
         // Preserve insertion order when timestamps match.
         cues.enumerated().sorted { $0.element.frame == $1.element.frame ? $0.offset < $1.offset : $0.element.frame < $1.element.frame }.map(\.element)
     }
+    /// Latency compensation cannot move an opening cue before the timecode day.
+    public func playbackFrame(for cue: Cue) -> Int { max(0, cue.frame + playbackOffsetFrames) }
+    public var zeroLimitedCueCount: Int {
+        cues.filter { $0.enabled && $0.frame + playbackOffsetFrames < 0 }.count
+    }
     public func validate() throws {
         guard [1, 2].contains(schemaVersion) else { throw ProCueError.invalidShow("unsupported file version \(schemaVersion).") }
         guard cues.count <= 50_000, Set(cues.map(\.id)).count == cues.count else {
@@ -56,7 +61,7 @@ public struct CueShow: Codable, Equatable, Sendable {
                 guard UUID(uuidString: playlist.playlistID) != nil, UUID(uuidString: playlist.itemID) != nil,
                       cue.target.arrangementID != nil else { throw ProCueError.invalidShow("a cue has invalid playlist information.") }
             }
-            guard (0..<rate.framesPerDay).contains(cue.frame + playbackOffsetFrames) else {
+            guard cue.frame + playbackOffsetFrames < rate.framesPerDay else {
                 throw ProCueError.invalidShow("an offset moves a cue outside the timecode day.")
             }
         }

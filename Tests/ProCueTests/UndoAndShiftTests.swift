@@ -31,7 +31,8 @@ struct SongTimecodeTests {
         #expect(throws: (any Error).self) { try original.shiftingSong(song.presentationID, from: "00:00:01:00", to: "00:00:00:00") }
         #expect(throws: (any Error).self) { try original.shiftingSong(song.presentationID, from: "00:00:00:00", to: "23:59:59:00") }
         var offset = original; offset.playbackOffsetFrames = -5
-        #expect(throws: (any Error).self) { try offset.shiftingSong(song.presentationID, from: "00:00:00:10", to: "00:00:00:00") }
+        let shiftedToZero = try offset.shiftingSong(song.presentationID, from: "00:00:00:10", to: "00:00:00:00")
+        #expect(shiftedToZero.cues[0].frame == 0 && shiftedToZero.playbackFrame(for: shiftedToZero.cues[0]) == 0)
         #expect(original.cues.map(\.frame) == [10, 300])
     }
 }

@@ -2,10 +2,10 @@ import Foundation
 
 extension CueShow {
     public func cueAtOrBefore(frame: Int) -> Cue? {
-        sortedCues.last { $0.enabled && $0.frame + playbackOffsetFrames <= frame }
+        sortedCues.last { $0.enabled && playbackFrame(for: $0) <= frame }
     }
     public func cueAfter(frame: Int) -> Cue? {
-        sortedCues.first { $0.enabled && $0.frame + playbackOffsetFrames > frame }
+        sortedCues.first { $0.enabled && playbackFrame(for: $0) > frame }
     }
 
     /// A section ends after its last enabled cue. The current cue remains visible
@@ -15,11 +15,11 @@ extension CueShow {
         let current = cueAtOrBefore(frame: frame), next = cueAfter(frame: frame)
         var result = Set<UUID>()
         if let current, let section = sections.first(where: { $0.cues.contains(where: { $0.id == current.id }) }),
-           let last = section.cues.last(where: \.enabled), frame <= last.frame + playbackOffsetFrames {
+           let last = section.cues.last(where: \.enabled), frame <= playbackFrame(for: last) {
             result.insert(section.id)
         }
         if let next, let section = sections.first(where: { $0.cues.contains(where: { $0.id == next.id }) }) {
-            let untilNext = next.frame + playbackOffsetFrames - frame
+            let untilNext = playbackFrame(for: next) - frame
             if result.isEmpty || untilNext <= Int((5 * rate.fps).rounded()) { result.insert(section.id) }
         }
         return result
@@ -28,7 +28,7 @@ extension CueShow {
     public func nextCueCountdown(at frame: Int) -> String? {
         guard let next = cueAfter(frame: frame) else { return nil }
         // Duration uses real elapsed time, not SMPTE labels (especially for DF).
-        let tenths = Int((Double(next.frame + playbackOffsetFrames - frame) / rate.fps * 10).rounded(.up))
+        let tenths = Int((Double(playbackFrame(for: next) - frame) / rate.fps * 10).rounded(.up))
         let seconds = tenths / 10
         if seconds >= 3600 { return String(format: "%02d:%02d:%02d.%d", seconds / 3600, seconds / 60 % 60, seconds % 60, tenths % 10) }
         return String(format: "%02d:%02d.%d", seconds / 60, seconds % 60, tenths % 10)

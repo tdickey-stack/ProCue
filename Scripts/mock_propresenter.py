@@ -154,6 +154,14 @@ class RecordingHandler(Handler):
     """A persistent event stream, including echoes of ProCue's HTTP commands."""
     position = 0
     revision = 0
+    triggers = []
+    second_focused = False
+    second = {"id": {"uuid": "44444444-4444-4444-8444-444444444444", "name": "Next song"},
+              "current_arrangement": ARRANGEMENT_ID,
+              "groups": [{"uuid": "Intro", "name": "Intro", "slides": [
+                  {"text": "Disabled", "label": "", "enabled": False},
+                  {"text": "Opening", "label": "", "enabled": True}]}],
+              "arrangements": [{"id": {"uuid": ARRANGEMENT_ID, "name": "CPXmas"}, "groups": ["Intro", "Intro"]}]}
     condition = threading.Condition()
 
     def do_GET(self):
@@ -161,15 +169,24 @@ class RecordingHandler(Handler):
         if self.path == "/fixture/reset":
             with cls.condition:
                 cls.position = 0
+                cls.triggers.clear()
+                cls.second_focused = False
                 cls.revision += 1
                 cls.condition.notify_all()
             self.send_json({})
+        elif self.path == "/fixture/triggers": self.send_json(cls.triggers)
+        elif self.path in ["/fixture/focus-second", "/fixture/focus-first"]:
+            cls.second_focused = self.path.endswith("second")
+            self.send_json({})
+        elif self.path == "/v1/presentation/focused": self.send_json(cls.second["id"] if cls.second_focused else IDENTITY)
+        elif self.path == f"/v1/presentation/{cls.second['id']['uuid']}": self.send_json({"presentation": cls.second})
         elif self.path == "/v1/presentation/active": self.send_json({"presentation": PRESENTATION})
         elif self.path == "/v1/playlist/active": self.send_json({"presentation": None})
         elif self.path == "/v1/presentation/slide_index": self.send_json(status(cls.position))
         elif self.path.endswith("/trigger"):
             with cls.condition:
                 cls.position = int(self.path.split("/")[-2])
+                cls.triggers.append(cls.position)
                 cls.revision += 1
                 cls.condition.notify_all()
             self.send_json({})

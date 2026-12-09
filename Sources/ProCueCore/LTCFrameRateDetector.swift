@@ -12,11 +12,13 @@ public struct LTCFrameRateDetector: Sendable {
     private var reacquireRate: FrameRate?
     public private(set) var rate: FrameRate?
     public private(set) var measuredFPS: Double?
+    public private(set) var generation: UInt64 = 0
 
     public init() {}
     public mutating func reset(preservingRate: Bool = false) {
         let known = preservingRate ? (rate ?? reacquireRate) : nil
-        self = Self(); reacquireRate = known
+        let nextGeneration = generation &+ 1
+        self = Self(); reacquireRate = known; generation = nextGeneration
     }
 
     @discardableResult public mutating func observe(sampleStart: Int64, sampleEnd: Int64,

@@ -13,7 +13,7 @@ extension CueShow {
         for index in result.cues.indices where result.cues[index].target.presentationID == presentationID {
             let shifted = result.cues[index].frame + delta
             guard (0..<rate.framesPerDay).contains(shifted),
-                  (0..<rate.framesPerDay).contains(shifted + playbackOffsetFrames) else {
+                  shifted + playbackOffsetFrames < rate.framesPerDay else {
                 throw ProCueError.api("This shift would move a cue outside the 24-hour timecode day, including the playback offset. Choose a different start time.")
             }
             result.cues[index].frame = shifted
