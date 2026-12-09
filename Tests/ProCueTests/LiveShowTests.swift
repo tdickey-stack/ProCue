@@ -7,6 +7,26 @@ struct LiveShowTests {
     let a = SlideTarget(presentationID: "773A1322-AF64-4A04-B471-71DA0D553489", presentationName: "Song A", slideIndex: 0)
     let b = SlideTarget(presentationID: "11111111-1111-4111-8111-111111111111", presentationName: "Song B", slideIndex: 1)
 
+    @Test func followsNineThenEighteenThenTenWithoutRunningInterveningSongs() throws {
+        for rate in FrameRate.allCases {
+            func frame(_ hour: Int) throws -> Int { try Timecode(String(format: "%02d:00:00:00", hour), rate: rate).frameNumber }
+            let show = try CueShow(rate: rate, cues: [9, 10, 18].flatMap { hour in
+                [Cue(label: "\(hour) opening", frame: try frame(hour), target: a),
+                 Cue(label: "\(hour) next", frame: try frame(hour) + 10, target: b)]
+            })
+            var engine = ChaseEngine(); _ = engine.arm(.follow)
+            var sent: [String] = []
+            for (position, hour) in [9, 18, 10].enumerated() {
+                let start = try frame(hour)
+                for offset in 0...12 {
+                    sent += engine.receive(frame: start + offset, now: Double(position) + Double(offset) / rate.fps, show: show).map(\.label)
+                }
+                #expect(engine.mode == .follow && engine.locked)
+            }
+            #expect(sent == ["9 opening", "9 next", "18 opening", "18 next", "10 opening", "10 next"])
+        }
+    }
+
     @Test func userTimecodeLossExampleRestoresOneCueThenContinues() throws {
         for rate in [FrameRate.fps30, .fps2997Drop] {
             func frame(_ text: String) throws -> Int { try Timecode(text, rate: rate).frameNumber }

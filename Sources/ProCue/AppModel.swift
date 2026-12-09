@@ -57,7 +57,7 @@ struct LogEntry: Identifiable {
         didSet { windowPreferences.compactCueListVisible = compactCueListVisible }
     }
     @Published private(set) var recordingReceipt: RecordingReceipt?
-    @Published private(set) var selectedRecordingMode: RecordingTakeKind = .punchIn
+    @Published private(set) var selectedRecordingMode: RecordingTakeKind = .addCues
     @Published private(set) var preparingRecording = false
     @Published var showingSetup = false
     private var presentedStartupSetup = false
@@ -161,8 +161,6 @@ struct LogEntry: Identifiable {
             do { show = try CueShow.load(from: recoveryURL); dirty = true; status = "Recovered the last working show. Save a named copy before rehearsal." }
             catch { errorMessage = "Recovery file could not be loaded: \(error.localizedDescription)" }
         }
-        selectedRecordingMode = preferences.string(forKey: "recordingMode").flatMap(RecordingTakeKind.init(rawValue:))
-            ?? (show.cues.isEmpty ? .newTake : .punchIn)
         refreshDevices()
         timer = Timer(timeInterval: 0.008, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -221,7 +219,6 @@ struct LogEntry: Identifiable {
     func setRecordingMode(_ kind: RecordingTakeKind) {
         guard canSelectRecordingMode else { return }
         selectedRecordingMode = kind
-        windowPreferences.defaults.set(kind.rawValue, forKey: "recordingMode")
     }
     var followButtonTitle: String { mode == .follow ? (locked ? "Following" : "Follow Armed") : "Arm Follow" }
     var transportLabel: String { if manualTakeoverActive { return "MANUAL CONTROL" }; if recordingOverlap != nil { return "RECORD PAUSED" }; return isArmed ? (waitingForTimecode ? "ARMED · WAITING" : mode == .record ? (recordingTakeKind == .punchIn ? "PUNCH IN" : recordingTakeKind == .newTake ? "NEW TAKE" : "RECORDING") : "FOLLOWING") : "IDLE" }
@@ -750,6 +747,20 @@ struct LogEntry: Identifiable {
                 connectionFailed(error)
             }
         }
+    }
+    func manualCuePlaylist() async throws -> PresentationPlaylist {
+        guard connected, let client, !simulation else { throw ProCueError.api("Connect ProPresenter to browse the selected playlist.") }
+        let session = sessionID
+        let value = try await client.focusedPlaylist()
+        guard !Task.isCancelled, session == sessionID else { throw CancellationError() }
+        return value
+    }
+    func manualCuePresentation(for target: SlideTarget) async throws -> Presentation {
+        guard connected, let client, !simulation else { throw ProCueError.api("Connect ProPresenter to load this song's slides.") }
+        let session = sessionID
+        let value = try await client.resolvedPresentation(for: target)
+        guard !Task.isCancelled, session == sessionID else { throw CancellationError() }
+        return value
     }
     private func connectionFailed(_ error: Error) {
         disconnect(); connection = "Connection failed"; fail(error)

@@ -121,6 +121,23 @@ struct PlaylistSelection: Decodable, Equatable, Sendable {
     let item: PresentationIdentity?
     let playlist_item: PlaylistItem?
 }
+public struct PresentationPlaylist: Sendable {
+    public let id: PresentationIdentity
+    public let songs: [PlaylistSong]
+}
+public struct PlaylistSong: Identifiable, Sendable {
+    public let reference: PlaylistReference
+    public let index: Int
+    public let name: String
+    public let presentationID: String
+    public let arrangementID: String
+    public let arrangementName: String
+    public var id: String { reference.itemID }
+    public var target: SlideTarget {
+        SlideTarget(presentationID: presentationID, presentationName: name, slideIndex: 0,
+                    arrangementID: arrangementID, arrangementName: arrangementName, playlist: reference)
+    }
+}
 struct PlaylistContents: Decodable, Sendable { let id: PresentationIdentity; let items: [PlaylistItem] }
 struct PlaylistItem: Decodable, Equatable, Sendable {
     struct Identity: Decodable, Equatable, Sendable { let uuid: String; let name: String; let index: Int }
@@ -130,6 +147,7 @@ struct PlaylistItem: Decodable, Equatable, Sendable {
         let arrangement_name: String?
     }
     let id: Identity
+    let type: String?
     let presentation_info: Info?
     let destination: String?
 }

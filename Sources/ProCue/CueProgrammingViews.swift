@@ -3,8 +3,10 @@ import ProCueCore
 
 struct ManualCueDestination: Identifiable {
     var target: SlideTarget
+    var presentation: Presentation?
+    var playlistSong: PlaylistSong?
     var id: String { [target.presentationID, target.arrangementID ?? "", target.playlist?.playlistID ?? "", target.playlist?.itemID ?? ""].joined(separator: "/") }
-    var title: String { "\(target.presentationName) · \(target.arrangementName ?? "Master")" }
+    var title: String { "\(playlistSong.map { "\($0.index + 1). " } ?? "")\(target.presentationName) · \(target.arrangementName ?? "Master")" }
 }
 
 extension AppModel {
@@ -12,7 +14,7 @@ extension AppModel {
         var values: [ManualCueDestination] = []
         if let presentation, let slide = presentation.slides.first(where: \.enabled),
            let target = try? presentation.target(at: slide.index) {
-            values.append(ManualCueDestination(target: target))
+            values.append(ManualCueDestination(target: target, presentation: presentation))
         }
         for cue in sortedCues {
             let destination = ManualCueDestination(target: cue.target)
@@ -27,10 +29,11 @@ extension AppModel {
         var target = destination.target
         target.slideIndex = slideNumber - 1
         var title = label
-        if let presentation, presentation.id.uuid == target.presentationID,
-           presentation.arrangementID == target.arrangementID, presentation.playlist == target.playlist {
-            target = try presentation.target(at: target.slideIndex)
-            if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { title = presentation.slides[target.slideIndex].title }
+        let known = destination.presentation ?? presentation
+        if let known, known.id.uuid == target.presentationID,
+           known.arrangementID == target.arrangementID, known.playlist == target.playlist {
+            target = try known.target(at: target.slideIndex)
+            if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { title = known.slides[target.slideIndex].title }
         }
         let candidate = try show.addingManualCue(label: title, timecode: timecode, target: target)
         performShowEdit("Add Cue") {
@@ -51,20 +54,51 @@ struct ManualCueSheet: View {
     @State private var label = ""
     @State private var slide = 1
     @State private var error: String?
+    @State private var playlist: PresentationPlaylist?
+    @State private var playlistError: String?
+    @State private var loadingPlaylist = false
+    @State private var refreshID = UUID()
+    @State private var playlistGeneration = UUID()
+    @State private var loadedDestination: ManualCueDestination?
+    @State private var loadingPresentation = false
+    @State private var selectionError: String?
+    @State private var selectionRequestID = UUID()
     @FocusState private var timeFocused: Bool
-    private var destination: ManualCueDestination? { model.manualCueDestinations.first { $0.id == destinationID } }
+    private var destinations: [ManualCueDestination] {
+        var values = playlist?.songs.map { ManualCueDestination(target: $0.target, playlistSong: $0) } ?? []
+        for destination in model.manualCueDestinations where !values.contains(where: { $0.id == destination.id }) {
+            values.append(destination)
+        }
+        return values
+    }
+    private var destination: ManualCueDestination? { destinations.first { $0.id == destinationID } }
+    private var selectionKey: String { "\(destinationID)/\(playlistGeneration)" }
+    private var canAdd: Bool {
+        destination != nil && loadedDestination?.id == destinationID && !loadingPlaylist && !loadingPresentation && selectionError == nil && model.canEditShow
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Add Manual Cue").font(.title2.bold())
             Text("Choose a song, slide, and timecode. Adding a cue does not trigger the slide.")
                 .font(.callout).foregroundStyle(.secondary)
-            if model.manualCueDestinations.isEmpty {
-                Text("Connect ProPresenter and load a presentation first. Presentations already in this show are also available here.")
+            HStack {
+                if loadingPlaylist { ProgressView().controlSize(.small); Text("Loading playlist…").font(.callout) }
+                else { Text(playlist.map { "Playlist: \($0.id.name)" } ?? "Loaded presentation and show cues").font(.callout).foregroundStyle(.secondary) }
+                Spacer()
+                Button("Refresh Playlist") { refreshID = UUID() }
+                    .disabled(!model.connected || model.simulation || loadingPlaylist)
+            }
+            if let playlistError { Text(playlistError).font(.caption).foregroundStyle(.orange) }
+            if destinations.isEmpty {
+                Text("Connect ProPresenter and select a presentation playlist. Its songs will appear here without recording them first.")
                     .foregroundStyle(.orange)
             } else {
                 Picker("Presentation", selection: $destinationID) {
-                    ForEach(model.manualCueDestinations) { Text($0.title).tag($0.id) }
+                    ForEach(destinations) { Text($0.title).tag($0.id) }
                 }
+                .accessibilityLabel("Manual cue presentation")
+                if loadingPresentation { ProgressView("Loading slides…").controlSize(.small) }
+                if let selectionError { Text(selectionError).font(.callout).foregroundStyle(.red) }
                 HStack {
                     Text("Timecode").frame(width: 85, alignment: .leading)
                     TextField("HH:MM:SS:FF", text: $timecode).font(.system(.body, design: .monospaced)).focused($timeFocused)
@@ -72,9 +106,16 @@ struct ManualCueSheet: View {
                 }
                 HStack {
                     Text("Slide").frame(width: 85, alignment: .leading)
-                    TextField("Slide number", value: $slide, format: .number).accessibilityLabel("Manual cue slide number")
-                    Text("Starts at 1").font(.caption).foregroundStyle(.secondary)
+                    if let presentation = loadedDestination?.presentation {
+                        Picker("Slide", selection: $slide) {
+                            ForEach(presentation.slides.filter(\.enabled)) { Text("\($0.index + 1). \($0.title)").tag($0.index + 1) }
+                        }.labelsHidden().accessibilityLabel("Manual cue slide")
+                    } else {
+                        TextField("Slide number", value: $slide, format: .number).accessibilityLabel("Manual cue slide number")
+                        Text("Starts at 1").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
+                .disabled(loadingPresentation)
                 TextField("Label (optional)", text: $label)
                 if let error { Text(error).font(.callout).foregroundStyle(.red) }
             }
@@ -82,14 +123,14 @@ struct ManualCueSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Add Cue") {
-                    guard let destination else { return }
+                    guard canAdd, let destination = loadedDestination else { return }
                     do {
                         try model.addManualCue(timecode: timecode, label: label, slideNumber: slide, destination: destination)
                         dismiss()
                     } catch { self.error = error.localizedDescription }
-                }.keyboardShortcut(.defaultAction).disabled(destination == nil || !model.canEditShow)
+                }.keyboardShortcut(.defaultAction).disabled(!canAdd)
             }
-        }.textFieldStyle(.roundedBorder).padding(26).frame(width: 500)
+        }.textFieldStyle(.roundedBorder).padding(26).frame(width: 560)
             .onAppear {
                 let selected = model.sortedCues.first { $0.id == model.selectedCue }
                 destinationID = selected.map { ManualCueDestination(target: $0.target).id } ?? model.manualCueDestinations.first?.id ?? ""
@@ -97,6 +138,49 @@ struct ManualCueSheet: View {
                 timecode = Timecode(frameNumber: model.currentFrame ?? selected?.frame ?? 0, rate: model.show.rate).description
                 timeFocused = true
             }
+            .task(id: refreshID) { await refreshPlaylist() }
+            .task(id: selectionKey) { await loadSelection() }
+    }
+    @MainActor private func refreshPlaylist() async {
+        let request = refreshID
+        loadingPlaylist = true; playlistError = nil
+        defer { if refreshID == request { loadingPlaylist = false } }
+        do {
+            if model.connected && !model.simulation {
+                let value = try await model.manualCuePlaylist()
+                guard !Task.isCancelled, refreshID == request else { return }
+                playlist = value
+                if value.songs.isEmpty { playlistError = "This playlist has no linked presentation songs. Headers, media, and unlinked placeholders cannot supply slide cues." }
+            } else { playlist = nil }
+        } catch {
+            guard !Task.isCancelled, refreshID == request else { return }
+            playlist = nil
+            playlistError = "Could not load the playlist: \(error.localizedDescription) Select a playlist in ProPresenter, then refresh."
+        }
+        if !destinations.contains(where: { $0.id == destinationID }) { destinationID = destinations.first?.id ?? "" }
+        playlistGeneration = UUID()
+    }
+    @MainActor private func loadSelection() async {
+        let request = UUID(); selectionRequestID = request
+        loadedDestination = nil; selectionError = nil; error = nil
+        guard var selected = destination else { loadingPresentation = false; return }
+        loadingPresentation = true
+        defer { if selectionRequestID == request { loadingPresentation = false } }
+        do {
+            if model.connected && !model.simulation { selected.presentation = try await model.manualCuePresentation(for: selected.target) }
+            else if selected.playlistSong != nil { throw ProCueError.api("Reconnect ProPresenter and refresh the playlist to load this song.") }
+            guard !Task.isCancelled, selectionRequestID == request, selected.id == destinationID else { return }
+            if let presentation = selected.presentation {
+                guard let first = presentation.slides.first(where: \.enabled) else { throw ProCueError.api("This arrangement has no enabled slides.") }
+                let current = model.sortedCues.first { $0.id == model.selectedCue && ManualCueDestination(target: $0.target).id == selected.id }
+                let preferred = current?.target.slideIndex ?? first.index
+                slide = (presentation.slides.first { $0.index == preferred && $0.enabled } ?? first).index + 1
+            } else { slide = 1 }
+            loadedDestination = selected
+        } catch {
+            guard !Task.isCancelled, selectionRequestID == request else { return }
+            selectionError = error.localizedDescription
+        }
     }
 }
 

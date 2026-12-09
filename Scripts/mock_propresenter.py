@@ -210,6 +210,40 @@ class RecordingHandler(Handler):
         else: super().do_GET()
 
 
+class ManualPlaylistHandler(ArrangementHandler):
+    triggers = []
+    second_removed = False
+    second_changed = False
+    second_item_id = "55555555-5555-4555-8555-555555555555"
+
+    def do_GET(self):
+        cls = type(self)
+        if self.path == "/fixture/reset":
+            cls.second_removed = False; cls.second_changed = False
+        elif self.path == "/fixture/remove-second":
+            cls.second_removed = True; self.send_json({}); return
+        elif self.path == "/fixture/change-second-arrangement":
+            cls.second_changed = True; self.send_json({}); return
+        if self.path == f"/v1/presentation/{RecordingHandler.second['id']['uuid']}":
+            self.send_json({"presentation": RecordingHandler.second}); return
+        if self.path == f"/v1/playlist/{PLAYLIST_ID}":
+            def item(uuid, name, index, kind, info=None, destination="presentation"):
+                return {"id": {"uuid": uuid, "name": name, "index": index}, "type": kind,
+                        "presentation_info": info, "destination": destination}
+            second_info = {"presentation_uuid": RecordingHandler.second["id"]["uuid"],
+                           "arrangement_uuid": RecordingHandler.second["id"]["uuid"] if cls.second_changed else ARRANGEMENT_ID,
+                           "arrangement_name": "CPXmas"}
+            items = [item("header", "Songs", 0, "header"), self.item()]
+            if not cls.second_removed: items.append(item(cls.second_item_id, "Unrecorded song", 2, "presentation", second_info))
+            items += [item("66666666-6666-4666-8666-666666666666", "Christmas reprise", 3, "presentation",
+                           {"presentation_uuid": IDENTITY['uuid'], "arrangement_uuid": IDENTITY['uuid'], "arrangement_name": "Master"}),
+                      item("placeholder", "Not linked", 4, "placeholder"),
+                      item("77777777-7777-4777-8777-777777777777", "Announcements", 5, "presentation", second_info, "announcements"),
+                      item("media", "Video", 6, "media")]
+            self.send_json({"id": {"uuid": PLAYLIST_ID, "name": "Rehearsal playlist"}, "items": items}); return
+        super().do_GET()
+
+
 class FollowHandler(RecordingHandler):
     """Isolated live-output fixture with deterministic stalls; no real output."""
     triggers = []
@@ -258,11 +292,16 @@ if __name__ == "__main__":
     parser.add_argument("--tcp-port-file", type=Path)
     parser.add_argument("--recording-port-file", type=Path)
     parser.add_argument("--follow-port-file", type=Path)
+    parser.add_argument("--manual-playlist-port-file", type=Path)
     parser.add_argument("--arrangement-port-file", type=Path)
     parser.add_argument("--missing-presentation-port-file", type=Path)
     args = parser.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     args.port_file.write_text(str(server.server_port))
+    if args.manual_playlist_port_file:
+        manual_server = ThreadingHTTPServer(("127.0.0.1", 0), ManualPlaylistHandler)
+        args.manual_playlist_port_file.write_text(str(manual_server.server_port))
+        threading.Thread(target=manual_server.serve_forever, daemon=True).start()
     if args.follow_port_file:
         follow_server = ThreadingHTTPServer(("127.0.0.1", 0), FollowHandler)
         args.follow_port_file.write_text(str(follow_server.server_port))

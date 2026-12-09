@@ -86,6 +86,29 @@ public final class ProPresenterClient: NSObject, URLSessionTaskDelegate, @unchec
         }
         return item
     }
+    /// Browsing reads the selected playlist without selecting or triggering any item.
+    public func focusedPlaylist() async throws -> PresentationPlaylist {
+        let focused = try JSONDecoder().decode(PlaylistSelection.self, from: await request("/v1/playlist/focused"))
+        guard let identity = focused.playlist, UUID(uuidString: identity.uuid) != nil else {
+            throw ProCueError.api("Select a presentation playlist in ProPresenter, then click Refresh Playlist.")
+        }
+        let contents = try JSONDecoder().decode(PlaylistContents.self, from: await request("/v1/playlist/\(identity.uuid)"))
+        let after = try JSONDecoder().decode(PlaylistSelection.self, from: await request("/v1/playlist/focused"))
+        guard contents.id.uuid == identity.uuid, after.playlist?.uuid == identity.uuid else {
+            throw ProCueError.api("The selected playlist changed while loading. Click Refresh Playlist.")
+        }
+        let songs = contents.items.compactMap { item -> PlaylistSong? in
+            guard item.type == nil || item.type == "presentation",
+                  item.destination == nil || item.destination == "presentation",
+                  let info = item.presentation_info, UUID(uuidString: info.presentation_uuid) != nil,
+                  UUID(uuidString: item.id.uuid) != nil else { return nil }
+            return PlaylistSong(reference: PlaylistReference(playlistID: identity.uuid, itemID: item.id.uuid),
+                                index: item.id.index, name: item.id.name, presentationID: info.presentation_uuid,
+                                arrangementID: info.arrangement_uuid ?? info.presentation_uuid,
+                                arrangementName: info.arrangement_name ?? "Master")
+        }
+        return PresentationPlaylist(id: contents.id, songs: songs)
+    }
     private func applying(_ selection: PlaylistSelection?, to presentation: Presentation) async throws -> Presentation {
         guard let selection, let playlist = selection.playlist, let item = selection.item else {
             return try presentation.selecting(arrangementID: presentation.current_arrangement)
@@ -143,14 +166,16 @@ public final class ProPresenterClient: NSObject, URLSessionTaskDelegate, @unchec
         }
         return item
     }
-    public func validate(_ target: SlideTarget) async throws {
+    public func resolvedPresentation(for target: SlideTarget) async throws -> Presentation {
         _ = try await checkedItem(for: target)
         let value = try await presentation(id: target.presentationID)
         if target.playlist == nil, let expected = target.arrangementID, expected != value.current_arrangement {
             throw ProCueError.api("Select the recorded arrangement “\(target.arrangementName ?? "")” for \(target.presentationName) in ProPresenter before following.")
         }
-        let resolved = try value.selecting(arrangementID: target.arrangementID ?? value.current_arrangement, playlist: target.playlist)
-        _ = try resolved.target(at: target.slideIndex)
+        return try value.selecting(arrangementID: target.arrangementID ?? value.current_arrangement, playlist: target.playlist)
+    }
+    public func validate(_ target: SlideTarget) async throws {
+        _ = try await resolvedPresentation(for: target).target(at: target.slideIndex)
     }
     /// `shouldSend` runs after resolving the arrangement, immediately before output.
     /// Follow uses it to discard a cue superseded while the API was responding.
