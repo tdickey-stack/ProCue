@@ -31,6 +31,8 @@ public struct CueShow: Codable, Equatable, Sendable {
     /// Positive values delay playback; negative values advance playback.
     public var playbackOffsetFrames = 0
     public var cues: [Cue]
+    /// Optional so existing version 1/2 show files remain readable.
+    public var timelineGrids: [String: TimelineGridSettings]?
     public init(name: String = "Untitled show", rate: FrameRate = .fps30, cues: [Cue] = []) {
         self.name = name; self.rate = rate; self.cues = cues
     }
@@ -49,6 +51,13 @@ public struct CueShow: Codable, Equatable, Sendable {
             throw ProCueError.invalidShow("too many cues or duplicate cue IDs.")
         }
         guard (-300...300).contains(playbackOffsetFrames) else { throw ProCueError.invalidShow("playback offset exceeds 300 frames.") }
+        if let timelineGrids {
+            guard timelineGrids.count <= 50_000 else { throw ProCueError.invalidShow("too many timeline grids.") }
+            for (key, grid) in timelineGrids {
+                guard key.count <= 200 else { throw ProCueError.invalidShow("invalid timeline song key.") }
+                try grid.validate(rate: rate)
+            }
+        }
         for cue in cues {
             guard (0..<rate.framesPerDay).contains(cue.frame), UUID(uuidString: cue.target.presentationID) != nil,
                   (0..<100_000).contains(cue.target.slideIndex) else {

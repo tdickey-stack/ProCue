@@ -11,6 +11,7 @@ struct ContentView: View {
     var body: some View {
         Group {
             if model.layout == .workspace { workspace }
+            else if model.layout == .timeline { CueTimelineView(model: model) }
             else { ShowView(model: model) }
         }
         .sheet(isPresented: $model.showingManualCue) { ManualCueSheet(model: model) }
@@ -44,8 +45,13 @@ struct ContentView: View {
             HStack(alignment: .top, spacing: 0) {
                 VStack(spacing: 12) {
                     clockPanel
-                    cueList
-                    slidePanel
+                    HSplitView {
+                        cueList.frame(minWidth: 440, maxWidth: .infinity)
+                        if model.slideControlsVisible {
+                            slidePanel.padding(.leading, 12)
+                                .frame(minWidth: 270, idealWidth: 310, maxWidth: 440, maxHeight: .infinity, alignment: .top)
+                        }
+                    }
                     DisclosureGroup(isExpanded: $showLog) {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 5) {
@@ -73,8 +79,15 @@ struct ContentView: View {
         .tint(accent)
     }
     private var header: some View {
-        HStack(spacing: 10) {
+        ViewThatFits(in: .horizontal) {
+            headerContents(showBrand: true)
+            headerContents(showBrand: false)
+        }.padding(.horizontal, 16).padding(.vertical, 12)
+    }
+    private func headerContents(showBrand: Bool) -> some View {
+        HStack(spacing: 8) {
             Image(systemName: "waveform.path").font(.system(size: 25, weight: .bold)).foregroundStyle(accent)
+            if showBrand {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Text("ProCue").font(.system(size: 21, weight: .bold))
@@ -82,15 +95,17 @@ struct ContentView: View {
                         .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
                 }
                 Text("TIMECODE · SLIDE CONTROL").font(.system(size: 8, weight: .bold)).tracking(1.6).foregroundStyle(.secondary)
+            }.fixedSize()
             }
-            Rectangle().fill(.white.opacity(0.12)).frame(width: 1, height: 30).padding(.horizontal, 8)
+            Rectangle().fill(.white.opacity(0.12)).frame(width: 1, height: 30).padding(.horizontal, 4)
             VStack(alignment: .leading, spacing: 4) {
                 TextField("Show name", text: Binding(get: { model.show.name }, set: model.renameShow))
                     .font(.system(size: 13, weight: .semibold)).textFieldStyle(.plain).disabled(!model.canEditShow)
                 Text(model.showURL?.lastPathComponent ?? (model.dirty ? "Working copy · autosaved locally" : "New show"))
-                    .font(.system(size: 10)).foregroundStyle(.secondary)
-            }.frame(minWidth: 90, maxWidth: 220, alignment: .leading)
-            Spacer()
+                    .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+            }.frame(width: showBrand ? 160 : 130, alignment: .leading)
+            Spacer(minLength: 0)
+            HStack(spacing: 6) {
             Button { model.newShow() } label: { Label("New", systemImage: "doc.badge.plus") }.disabled(!model.canEditShow).help("New Show")
             Button { model.openShow() } label: { Label("Open", systemImage: "folder") }.disabled(!model.canEditShow)
             Button { model.save() } label: { Label(model.dirty ? "Save…" : "Save", systemImage: "square.and.arrow.down") }
@@ -103,25 +118,32 @@ struct ContentView: View {
                 .tint(model.settingsVisible ? accent : .secondary)
                 .help(model.settingsVisible ? "Hide Settings" : "Show Settings")
                 .accessibilityLabel(model.settingsVisible ? "Hide Settings" : "Show Settings")
-        }.buttonStyle(.bordered).padding(.horizontal, 24).padding(.vertical, 14)
+            }.fixedSize(horizontal: true, vertical: false)
+        }.buttonStyle(.bordered).controlSize(.small).font(.system(size: 12))
     }
     private var clockPanel: some View {
         VStack(spacing: 12) {
-            OutputModeControl(model: model)
-            HStack {
-                badge(model.timecodeHeading, color: model.usesInternalClock ? .orange : accent)
-                SetupButton(model: model)
+            OutputModeControl(model: model, compact: true)
+            HStack(spacing: 16) {
+                Text(model.clockText)
+                    .font(.system(size: 38, weight: .medium, design: .monospaced)).tracking(1)
+                    .foregroundStyle(model.locked ? Color.white : Color.white.opacity(0.45))
+                    .minimumScaleFactor(0.6).lineLimit(1)
+                    .accessibilityLabel("Timecode \(model.clockText)")
                 Spacer()
-                Circle().fill(model.locked ? mint : .orange).frame(width: 6, height: 6)
-                Text(model.timecodeState)
-                    .font(.system(size: 10, weight: .bold)).tracking(1).foregroundStyle(model.locked ? mint : .secondary)
-                Text(model.show.rate.title).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).padding(.leading, 10)
+                VStack(alignment: .trailing, spacing: 6) {
+                    HStack {
+                        badge(model.timecodeHeading, color: model.usesInternalClock ? .orange : accent)
+                        SetupButton(model: model)
+                    }
+                    HStack {
+                        Circle().fill(model.locked ? mint : .orange).frame(width: 6, height: 6)
+                        Text(model.timecodeState)
+                            .font(.system(size: 10, weight: .bold)).tracking(1).foregroundStyle(model.locked ? mint : .secondary)
+                        Text(model.show.rate.title).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).padding(.leading, 10)
+                    }
+                }
             }
-            Text(model.clockText)
-                .font(.system(size: 60, weight: .medium, design: .monospaced)).tracking(2)
-                .foregroundStyle(model.locked ? Color.white : Color.white.opacity(0.38))
-                .minimumScaleFactor(0.6).lineLimit(1)
-                .accessibilityLabel("Timecode \(model.clockText)")
             HStack(spacing: 10) {
                 RecordingControl(model: model, large: true)
                 Button { model.arm(.follow) } label: {
@@ -137,7 +159,7 @@ struct ContentView: View {
                 }
             }.buttonStyle(.borderedProminent).controlSize(.large)
             LiveTransportNotice(model: model)
-            NextCueDisplay(model: model)
+            NextCueDisplay(model: model, compact: true)
         }.padding(16)
             .background { TransportBackground(dryRun: model.outputSuppressed, live: panel).clipShape(RoundedRectangle(cornerRadius: 12)) }
             .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(model.outputSuppressed ? Color.orange : .clear, lineWidth: 2).allowsHitTesting(false) }
@@ -150,18 +172,22 @@ struct ContentView: View {
                 Spacer()
                 CueListSortMenu(model: model)
                 AutoFollowListToggle(model: model)
+                SlideControlsToggle(model: model)
+            }
+            HStack(spacing: 8) {
                 if model.selectedSongID != nil {
-                    Button { model.beginShiftingSong() } label: { Label("Shift Timecode…", systemImage: "clock.arrow.2.circlepath") }
+                    Button { model.beginShiftingSong() } label: { Label("Shift…", systemImage: "clock.arrow.2.circlepath") }
                         .disabled(!model.canShiftSong)
                 }
                 Button { model.showingManualCue = true } label: { Label("Add Cue", systemImage: "plus") }.disabled(!model.canEditShow)
-                Button { model.beginEditingCue() } label: { Label("Edit Cue", systemImage: "pencil") }.disabled(model.selectedCue == nil || !model.canEditShow).help("Edit selected cue")
+                Button { model.beginEditingCue() } label: { Label("Edit", systemImage: "pencil") }.disabled(model.selectedCue == nil || !model.canEditShow).help("Edit selected cue")
+                Spacer(minLength: 0)
                 Button {
                     let ids = Set(model.cueListSections.map(\.id))
                     model.collapsedCueSections = ids.isSubset(of: model.collapsedCueSections) ? [] : ids
                 } label: { Image(systemName: "list.bullet.indent") }.help("Collapse or expand all songs").disabled(model.show.cues.isEmpty || model.followsCueList)
                 Button { model.deleteSelected() } label: {
-                    Label(model.selectedSongID == nil ? "Delete Cue" : "Delete Song…", systemImage: "trash")
+                    Label(model.selectedSongID == nil ? "Delete" : "Delete Song…", systemImage: "trash")
                 }.disabled(!model.canDeleteSelection).help(model.selectedSongID == nil ? "Delete selected cue" : "Delete all cues for the selected song")
             }
             if model.show.cues.isEmpty {
@@ -174,45 +200,58 @@ struct ContentView: View {
             } else {
                 GroupedCueList(model: model, editing: true)
             }
-        }.frame(minHeight: 120, maxHeight: .infinity)
+        }.padding(.trailing, model.slideControlsVisible ? 10 : 0).frame(minHeight: 180, maxHeight: .infinity)
     }
     private var slidePanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(model.presentation?.id.name ?? "ProPresenter slides").font(.system(size: 13, weight: .semibold))
-                    if let presentation = model.presentation {
-                        Text("\(presentation.arrangementName) · \(presentation.slides.count) slides · Follows ProPresenter selection")
-                            .font(.system(size: 10)).foregroundStyle(mint)
-                    }
-                }
+                Text("Slide controls").font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Button { model.loadFocused() } label: { Label("Load Focused", systemImage: "arrow.clockwise") }.font(.system(size: 11)).disabled(!model.connected || model.isArmed || model.operationBlocked || model.simulation)
+                Button { model.loadFocused() } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Load Focused Presentation").accessibilityLabel("Load Focused Presentation")
+                    .disabled(!model.connected || model.isArmed || model.operationBlocked || model.simulation)
             }
             if let presentation = model.presentation {
-                SlideTransport(model: model)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(presentation.id.name).font(.system(size: 13, weight: .semibold)).lineLimit(2)
+                    Text("\(presentation.arrangementName) · \(presentation.slides.count) slides")
+                        .font(.system(size: 10)).foregroundStyle(mint)
+                }
+                SlideTransport(model: model, narrow: true)
                 if model.recordingOverlap == nil {
-                ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                    HStack(spacing: 9) {
-                        ForEach(presentation.slides) { slide in
-                            Button { model.triggerSlide(slide) } label: {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack { Text(String(format: "%02d", slide.index + 1)).foregroundStyle(accent); Spacer(); Text(slide.group).lineLimit(1).foregroundStyle(.secondary) }.font(.system(size: 9, weight: .bold))
-                                    Text(slide.title).font(.system(size: 12, weight: .medium)).lineLimit(3).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                                }.padding(12).frame(width: 158, height: 92).background(model.currentSlideIndex == slide.index ? accent.opacity(0.22) : panel, in: RoundedRectangle(cornerRadius: 8))
-                            }.buttonStyle(.plain).disabled(!slide.enabled || !model.canNavigateSlides).id(slide.index)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+                                ForEach(presentation.slides) { slide in
+                                    Button { model.triggerSlide(slide) } label: {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            HStack {
+                                                Text(String(format: "%02d", slide.index + 1)).foregroundStyle(accent)
+                                                Spacer()
+                                                Text(slide.group).lineLimit(1).foregroundStyle(.secondary)
+                                            }.font(.system(size: 9, weight: .bold))
+                                            Text(slide.title).font(.system(size: 12, weight: .medium)).lineLimit(3)
+                                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                        }.padding(10).frame(height: 92)
+                                            .background(model.currentSlideIndex == slide.index ? accent.opacity(0.22) : panel, in: RoundedRectangle(cornerRadius: 8))
+                                    }.buttonStyle(.plain).disabled(!slide.enabled || !model.canNavigateSlides).id(slide.index)
+                                }
+                            }
+                        }.onChange(of: model.currentSlideIndex) { index in
+                            if let index { proxy.scrollTo(index, anchor: .center) }
                         }
                     }
-                }.frame(height: 107)
-                    .onChange(of: model.currentSlideIndex) { index in if let index { proxy.scrollTo(index, anchor: .center) } }
-                }
                 }
             } else {
-                HStack {
-                    Image(systemName: "rectangle.on.rectangle").foregroundStyle(.secondary)
-                    Text("Select a presentation in ProPresenter, then click Load Focused.").font(.system(size: 12)).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, minHeight: 74).background(panel.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                VStack(spacing: 12) {
+                    Image(systemName: "rectangle.on.rectangle").font(.system(size: 24))
+                    Text("Select a presentation in ProPresenter, then load its slides.")
+                        .font(.system(size: 12)).multilineTextAlignment(.center)
+                    Button("Load Focused") { model.loadFocused() }
+                        .disabled(!model.connected || model.isArmed || model.operationBlocked || model.simulation)
+                }.foregroundStyle(.secondary).padding(20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(panel.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
             }
         }
     }

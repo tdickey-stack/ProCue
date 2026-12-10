@@ -25,7 +25,7 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
     @StateObject private var model = AppModel()
     @NSApplicationDelegateAdaptor(ProCueDelegate.self) private var delegate
     var body: some Scene {
-        WindowGroup("ProCue") {
+        WindowGroup(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "ProCue") {
             ContentView(model: model)
                 .preferredColorScheme(.dark)
                 .onAppear { delegate.model = model; _ = model.updater }
@@ -57,8 +57,10 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
             CommandMenu("Display") {
                 Button("Edit Mode") { model.layout = .workspace }.keyboardShortcut("1")
                 Button("Show Mode") { model.layout = .expanded }.keyboardShortcut("2")
+                Button("Timeline Mode") { model.layout = .timeline }.keyboardShortcut("3")
                 Toggle("Compact Show", isOn: Binding(get: { model.layout == .compact }, set: { model.layout = $0 ? .compact : .expanded }))
                 Toggle("Compact Cue List", isOn: $model.compactCueListVisible)
+                Toggle("Show Slide Controls", isOn: $model.slideControlsVisible)
                 Toggle("Show Settings", isOn: $model.settingsVisible)
                 Toggle("Lock Show", isOn: Binding(get: { model.showLocked }, set: model.setShowLocked))
                 Toggle("Auto Follow Cue List", isOn: $model.autoFollowCueList)

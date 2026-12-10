@@ -12,6 +12,10 @@ struct WindowPreferences {
         get { defaults.object(forKey: "settingsVisible") as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: "settingsVisible") }
     }
+    var slideControlsVisible: Bool {
+        get { defaults.object(forKey: "slideControlsVisible") as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: "slideControlsVisible") }
+    }
     var compactCueListVisible: Bool {
         get { defaults.bool(forKey: "compactCueListVisible") }
         nonmutating set { defaults.set(newValue, forKey: "compactCueListVisible") }

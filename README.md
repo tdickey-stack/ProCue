@@ -4,13 +4,19 @@ Native macOS cue recording and playback against external SMPTE LTC or an interna
 
 ## Run
 
-Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.7.7 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
+Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.8.0 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
 
-Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.7.7-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
+Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open `ProCue-0.8.0-macOS-Universal.dmg`, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
 
 For a first look, choose **Help → Open Rehearsal Demo**, **Start Clock**, then **Follow Timecode**. The demo uses simulated timecode and forcibly disables live commands. It does not test audio decoding or Dante routing.
 
 Read [the operator guide](Docs/Operator%20Guide.html) for both recording workflows, setup, transport behavior, and the production rehearsal checklist.
+
+## Editing cues
+
+**Edit** puts the cue list on the left and slide controls on the right. Drag the divider to resize the panes, or click **Hide Slides** to give the list the full width. **Show Slides** brings the controls back. The same toggle hides slide controls in expanded Show mode. ProCue remembers this preference; hiding controls never stops recording or following.
+
+**Timeline** (Command-3) shows each song's cues as draggable blocks. **Slip** moves freely by frames and is the default; **Grid** snaps to a per-song BPM, Beat 1 timecode, and note subdivision, including triplets. Use zoom, Fit Song, Find Cue, arrow-key nudging, and Undo/Redo. Grid changes don't retime existing cues. See [Timeline mode](Docs/TIMELINE.md) for the full workflow.
 
 ## Updates
 

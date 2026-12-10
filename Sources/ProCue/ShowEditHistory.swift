@@ -46,6 +46,11 @@ extension AppModel {
     func performShowEdit(_ name: String, groupingKey: String? = nil, _ mutation: () -> Void) {
         let before = editSnapshot
         mutation()
+        if let grids = show.timelineGrids {
+            let songKeys = Set(show.cues.map { $0.target.timelineSongKey })
+            let retained = grids.filter { songKeys.contains($0.key) }
+            show.timelineGrids = retained.isEmpty ? nil : retained
+        }
         editHistory.record(name, before: before, after: editSnapshot, groupingKey: groupingKey)
         changed()
     }

@@ -10,6 +10,16 @@ extension CueShow {
             throw ProCueError.api("This song has no cues to shift.")
         }
         var result = self
+        let keys = Set(cues.filter { $0.target.presentationID == presentationID }.map { $0.target.timelineSongKey })
+        for key in keys {
+            if var grid = result.timelineGrids?[key] {
+                grid.originFrame += delta
+                guard (0..<rate.framesPerDay).contains(grid.originFrame) else {
+                    throw ProCueError.api("This shift would move the song’s Beat 1 outside the timecode day. Adjust Beat 1 first.")
+                }
+                result.timelineGrids?[key] = grid
+            }
+        }
         for index in result.cues.indices where result.cues[index].target.presentationID == presentationID {
             let shifted = result.cues[index].frame + delta
             guard (0..<rate.framesPerDay).contains(shifted),

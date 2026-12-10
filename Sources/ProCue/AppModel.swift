@@ -61,6 +61,9 @@ struct LogEntry: Identifiable {
     @Published var settingsVisible = true {
         didSet { windowPreferences.settingsVisible = settingsVisible }
     }
+    @Published var slideControlsVisible = true {
+        didSet { windowPreferences.slideControlsVisible = slideControlsVisible }
+    }
     @Published var compactCueListVisible = false {
         didSet { windowPreferences.compactCueListVisible = compactCueListVisible }
     }
@@ -78,6 +81,7 @@ struct LogEntry: Identifiable {
     @Published var textCanRedo = false
     @Published var collapsedCueSections = Set<UUID>()
     @Published var autoFollowCueList = true
+    @Published var timelineEditMode: TimelineEditMode = .slip
     @Published private(set) var playbackFrame: Int?
     @Published private(set) var showLocked = false
     @Published private(set) var manualTakeoverActive = false
@@ -160,14 +164,17 @@ struct LogEntry: Identifiable {
     private let recoveryURL: URL
 
     init(recoveryDirectory: URL? = nil, preferences: UserDefaults = .standard) {
-        let support = recoveryDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ProCue", isDirectory: true)
+        let supportName = Bundle.main.object(forInfoDictionaryKey: "ProCueLocalPreview") as? Bool == true ? "ProCue Timeline Preview" : "ProCue"
+        let support = recoveryDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(supportName, isDirectory: true)
         recoveryURL = support.appendingPathComponent("Recovery.procue")
         windowPreferences = WindowPreferences(defaults: preferences)
         cueListPreferences = CueListPreferences(defaults: preferences)
         cueListSort = cueListPreferences.sort
         cueListPlaylist = cueListPreferences.playlist
-        layout = windowPreferences.layout
+        let initialLayout: DisplayLayout = supportName == "ProCue Timeline Preview" && preferences.object(forKey: "displayLayout") == nil ? .timeline : windowPreferences.layout
+        layout = initialLayout; windowPreferences.layout = initialLayout
         settingsVisible = windowPreferences.settingsVisible
+        slideControlsVisible = windowPreferences.slideControlsVisible
         compactCueListVisible = windowPreferences.compactCueListVisible
         do { try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true) }
         catch { errorMessage = "Cannot create the autosave folder: \(error.localizedDescription)"; persistenceError = true }

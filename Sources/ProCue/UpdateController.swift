@@ -13,6 +13,8 @@ import Sparkle
     init(model: AppModel) {
         self.model = model
         super.init()
+        // Local experiments must never install or advertise a public release.
+        guard Bundle.main.object(forInfoDictionaryKey: "ProCueLocalPreview") as? Bool != true else { return }
         controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
         controller.updater.publisher(for: \.canCheckForUpdates)
             .sink { [weak self] value in self?.canCheckForUpdates = value }.store(in: &observations)

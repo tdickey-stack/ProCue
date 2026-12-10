@@ -3,11 +3,12 @@ import SwiftUI
 import ProCueCore
 
 enum DisplayLayout: String, CaseIterable, Identifiable {
-    case workspace = "Edit", compact = "Compact Show", expanded = "Expanded Show"
+    case workspace = "Edit", compact = "Compact Show", expanded = "Expanded Show", timeline = "Timeline"
     var id: String { rawValue }
     var minimumSize: NSSize {
         switch self {
         case .workspace: NSSize(width: 1140, height: 800)
+        case .timeline: NSSize(width: 1100, height: 650)
         case .compact: NSSize(width: 360, height: 230)
         case .expanded: NSSize(width: 690, height: 650)
         }
@@ -15,6 +16,7 @@ enum DisplayLayout: String, CaseIterable, Identifiable {
     var initialSize: NSSize {
         switch self {
         case .workspace: NSSize(width: 1320, height: 900)
+        case .timeline: NSSize(width: 1320, height: 780)
         case .compact: NSSize(width: 400, height: 250)
         case .expanded: NSSize(width: 780, height: 720)
         }
@@ -34,7 +36,11 @@ struct ModeButtons: View {
         HStack(spacing: 3) {
             Button { model.layout = .workspace } label: { modeLabel("Edit", icon: "slider.horizontal.3", selected: model.layout == .workspace) }
                 .help("Edit and program cues")
-            Button { model.layout = .expanded } label: { modeLabel("Show", icon: "play.rectangle", selected: model.layout != .workspace) }
+            if !compact {
+                Button { model.layout = .timeline } label: { modeLabel("Timeline", icon: "timeline.selection", selected: model.layout == .timeline) }
+                    .help("Edit cue timing on the timeline · ⌘3")
+            }
+            Button { model.layout = .expanded } label: { modeLabel("Show", icon: "play.rectangle", selected: model.layout == .expanded || model.layout == .compact) }
                 .help("Show mode")
         }.buttonStyle(.plain)
     }
@@ -48,26 +54,54 @@ struct ModeButtons: View {
     }
 }
 
-struct SlideTransport: View {
+struct SlideControlsToggle: View {
     @ObservedObject var model: AppModel
     var body: some View {
-        HStack(spacing: 12) {
-            Button(action: model.previousSlideAction) {
-                Label("Back", systemImage: "backward.end.fill")
-                    .font(.system(size: 17, weight: .semibold)).frame(width: 100, height: 44)
-            }.disabled(!model.canNavigateSlides || model.previousSlide == nil)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.currentSlideIndex.map { "SLIDE \($0 + 1) OF \(model.presentation?.slides.count ?? 0)" } ?? "READY FOR FIRST SLIDE")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
-                Text(model.currentSlide?.title ?? model.nextSlide?.title ?? "Load a presentation")
-                    .font(.system(size: 13, weight: .medium)).lineLimit(2)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: model.nextSlideAction) {
-                Label(model.currentSlideIndex == nil ? "Start" : "Next", systemImage: "forward.end.fill")
-                    .font(.system(size: 20, weight: .bold)).frame(width: 145, height: 44)
-            }.tint(Color(red: 0.62, green: 0.56, blue: 1))
-                .disabled(!model.canNavigateSlides || model.nextSlide == nil)
+        Button { model.slideControlsVisible.toggle() } label: {
+            Label(model.slideControlsVisible ? "Hide Slides" : "Show Slides", systemImage: "sidebar.right")
+        }.controlSize(.small)
+            .help("Show or hide slide controls to give the cue list more room")
+            .accessibilityLabel(model.slideControlsVisible ? "Hide Slide Controls" : "Show Slide Controls")
+    }
+}
+
+struct SlideTransport: View {
+    @ObservedObject var model: AppModel
+    var narrow = false
+    var body: some View {
+        Group {
+            if narrow {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) { backButton; nextButton }
+                    currentSlide
+                }
+            } else {
+                HStack(spacing: 12) { backButton; currentSlide; nextButton }
+            }
         }.buttonStyle(.borderedProminent)
+    }
+    private var backButton: some View {
+        Button(action: model.previousSlideAction) {
+            Label("Back", systemImage: "backward.end.fill")
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: narrow ? nil : 100, height: 44).frame(maxWidth: narrow ? .infinity : nil)
+        }.disabled(!model.canNavigateSlides || model.previousSlide == nil)
+    }
+    private var nextButton: some View {
+        Button(action: model.nextSlideAction) {
+            Label(model.currentSlideIndex == nil ? "Start" : "Next", systemImage: "forward.end.fill")
+                .font(.system(size: narrow ? 17 : 20, weight: .bold))
+                .frame(width: narrow ? nil : 145, height: 44).frame(maxWidth: narrow ? .infinity : nil)
+        }.tint(Color(red: 0.62, green: 0.56, blue: 1))
+            .disabled(!model.canNavigateSlides || model.nextSlide == nil)
+    }
+    private var currentSlide: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(model.currentSlideIndex.map { "SLIDE \($0 + 1) OF \(model.presentation?.slides.count ?? 0)" } ?? "READY FOR FIRST SLIDE")
+                .font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
+            Text(model.currentSlide?.title ?? model.nextSlide?.title ?? "Load a presentation")
+                .font(.system(size: 13, weight: .medium)).lineLimit(2)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -190,6 +224,7 @@ struct ShowView: View {
             LiveTransportNotice(model: model)
             if model.recordingOverlap == nil {
                 NextCueDisplay(model: model)
+                if model.slideControlsVisible {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text(model.presentation?.id.name ?? "ProPresenter slides").lineLimit(1)
@@ -198,9 +233,10 @@ struct ShowView: View {
                     }.font(.system(size: 11, weight: .semibold))
                     SlideTransport(model: model)
                 }
+                }
             }
             Divider()
-            HStack { Text("Cue list").font(.headline); Spacer(); CueListSortMenu(model: model); AutoFollowListToggle(model: model) }
+            HStack { Text("Cue list").font(.headline); Spacer(); CueListSortMenu(model: model); AutoFollowListToggle(model: model); SlideControlsToggle(model: model) }
             GroupedCueList(model: model)
             Text(model.status).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
         }

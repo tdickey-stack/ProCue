@@ -9,7 +9,7 @@ struct WindowPreferenceTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = WindowPreferences(defaults: defaults)
-        #expect(store.layout == .workspace && store.settingsVisible)
+        #expect(store.layout == .workspace && store.settingsVisible && store.slideControlsVisible)
         let compact = NSRect(x: 965, y: 625, width: 370, height: 260)
         let drawer = NSRect(x: 965, y: 445, width: 370, height: 440)
         let edit = NSRect(x: 0, y: 30, width: 1320, height: 920)
@@ -18,9 +18,10 @@ struct WindowPreferenceTests {
         store.save(edit, for: .workspace)
         store.layout = .compact
         store.settingsVisible = false
+        store.slideControlsVisible = false
         store.compactCueListVisible = true
         let reopened = WindowPreferences(defaults: try #require(UserDefaults(suiteName: suite)))
-        #expect(reopened.layout == .compact && !reopened.settingsVisible)
+        #expect(reopened.layout == .compact && !reopened.settingsVisible && !reopened.slideControlsVisible)
         #expect(reopened.frame(for: .compact) == compact)
         #expect(reopened.compactCueListVisible && reopened.frame(for: .compact, showingCues: true) == drawer)
         #expect(reopened.frame(for: .workspace) == edit)
@@ -61,10 +62,11 @@ struct WindowPreferenceTests {
         #expect(first.selectedRecordingMode == .punchIn)
         first.layout = .compact; first.settingsVisible = false
         first.compactCueListVisible = true
+        first.slideControlsVisible = false
         first.shutdown()
         let reopened = AppModel(recoveryDirectory: directory, preferences: defaults)
         defer { reopened.shutdown() }
-        #expect(reopened.layout == .compact && !reopened.settingsVisible)
+        #expect(reopened.layout == .compact && !reopened.settingsVisible && !reopened.slideControlsVisible)
         #expect(reopened.compactCueListVisible)
         #expect(reopened.selectedRecordingMode == .addCues)
         #expect(!reopened.isArmed && !reopened.inputRunning && !reopened.connected && reopened.dryRun)
