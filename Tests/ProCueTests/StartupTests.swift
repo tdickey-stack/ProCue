@@ -58,8 +58,8 @@ struct WindowPreferenceTests {
         let first = AppModel(recoveryDirectory: directory, preferences: defaults)
         defaults.set("Punch In", forKey: "recordingMode") // Ignore a mode saved by an older build.
         #expect(first.selectedRecordingMode == .addCues)
-        first.setRecordingMode(.punchIn)
-        #expect(first.selectedRecordingMode == .punchIn)
+        first.setRecordingMode(.replaceSlides)
+        #expect(first.selectedRecordingMode == .replaceSlides)
         first.layout = .compact; first.settingsVisible = false
         first.compactCueListVisible = true
         first.slideControlsVisible = false

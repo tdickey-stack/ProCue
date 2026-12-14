@@ -127,19 +127,20 @@ struct ContentView: View {
             HStack(spacing: 16) {
                 Text(model.clockText)
                     .font(.system(size: 38, weight: .medium, design: .monospaced)).tracking(1)
-                    .foregroundStyle(model.locked ? Color.white : Color.white.opacity(0.45))
+                    .foregroundStyle(model.isFreewheeling ? Color.yellow : model.locked ? .white : .white.opacity(0.45))
                     .minimumScaleFactor(0.6).lineLimit(1)
                     .accessibilityLabel("Timecode \(model.clockText)")
                 Spacer()
                 VStack(alignment: .trailing, spacing: 6) {
                     HStack {
-                        badge(model.timecodeHeading, color: model.usesInternalClock ? .orange : accent)
+                        badge(model.timecodeHeading, color: model.isFreewheeling ? .yellow : model.usesInternalClock ? .orange : accent)
                         SetupButton(model: model)
                     }
                     HStack {
                         Circle().fill(model.locked ? mint : .orange).frame(width: 6, height: 6)
                         Text(model.timecodeState)
-                            .font(.system(size: 10, weight: .bold)).tracking(1).foregroundStyle(model.locked ? mint : .secondary)
+                            .font(.system(size: 10, weight: .bold)).tracking(1).monospacedDigit()
+                            .foregroundStyle(model.isFreewheeling ? .yellow : model.locked ? mint : .secondary)
                         Text(model.show.rate.title).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).padding(.leading, 10)
                     }
                 }
@@ -287,6 +288,7 @@ struct ContentView: View {
                         if let rate = model.detectedRate {
                             Text("Detected: \(rate.title) LTC").font(.system(size: 11, weight: .medium)).foregroundStyle(mint)
                         }
+                        FreewheelSetting(model: model)
                     }
                     Picker("Show rate", selection: Binding(get: { model.show.rate }, set: { model.changeRate($0) })) {
                         ForEach(FrameRate.allCases) { Text($0.title).tag($0) }
@@ -367,7 +369,7 @@ struct ContentView: View {
     }
     private var footer: some View {
         HStack(spacing: 9) {
-            Circle().fill(model.mode == .record ? .red : model.mode == .follow ? mint : .gray).frame(width: 6, height: 6)
+            Circle().fill(model.isFreewheeling ? .yellow : model.mode == .record ? .red : model.mode == .follow ? mint : .gray).frame(width: 6, height: 6)
             Text(model.transportLabel).font(.system(size: 10, weight: .bold)).tracking(0.8)
             Text(model.status).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
             Spacer()

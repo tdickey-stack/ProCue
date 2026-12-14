@@ -53,7 +53,8 @@ struct CueTimelineView: View {
         VStack(spacing: 8) {
             HStack(spacing: 16) {
                 Text(model.clockText).font(.system(size: 25, weight: .medium, design: .monospaced))
-                Text(model.transportLabel).font(.caption.bold()).foregroundStyle(.secondary)
+                Text(model.transportLabel).font(.caption.bold()).monospacedDigit()
+                    .foregroundStyle(model.isFreewheeling ? Color.yellow : .secondary)
                 Spacer()
                 RecordingControl(model: model)
                 Button(model.followButtonTitle) { model.arm(.follow) }.disabled((!model.canFollow || model.isArmed) && model.mode != .follow)
@@ -120,7 +121,7 @@ private struct TimelineSongEditor: View {
                 VStack(spacing: 0) {
                     TimelineCanvas(song: song, grid: grid, rate: model.show.rate, mode: model.timelineEditMode,
                                    pointsPerSecond: zoom, canEdit: model.canEditShow, selected: model.selectedCue,
-                                   currentFrame: model.locked ? model.currentFrame : nil, upperBound: model.show.lastEditableFrame,
+                                   currentFrame: model.hasPlaybackClock ? model.currentFrame : nil, upperBound: model.show.lastEditableFrame,
                                    focusRequest: focusRequest,
                                    onSelect: { model.selectedCue = $0 }, onEdit: { model.beginEditingCue($0) },
                                    onMove: move, onNudge: nudge, onPreview: { preview = $0 })

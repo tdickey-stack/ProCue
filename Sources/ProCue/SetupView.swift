@@ -1,5 +1,24 @@
 import SwiftUI
 
+struct FreewheelSetting: View {
+    @ObservedObject var model: AppModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("LTC freewheel", selection: Binding(get: { model.freewheelSeconds }, set: model.setFreewheelSeconds)) {
+                Text("Off").tag(0)
+                ForEach(1...10, id: \.self) { seconds in
+                    Text(seconds == 1 ? "1 second" : "\(seconds) seconds").tag(seconds)
+                }
+            }
+            .disabled(model.isArmed || model.operationBlocked)
+            Text(model.freewheelSeconds == 0
+                 ? "Follow waits for real LTC during a dropout."
+                 : "Follow keeps firing cues if LTC goes silent, even on a pause. When time runs out, it waits for LTC.")
+                .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct SetupButton: View {
     @ObservedObject var model: AppModel
     var compact = false
@@ -101,15 +120,16 @@ struct SetupView: View {
                         .disabled(model.inputRunning || model.operationBlocked)
                 }
                 HStack {
-                    Text(model.inputStarting ? "Waiting for microphone access…" : model.inputRunning ? (model.locked ? "LTC locked" : "Input enabled · waiting for LTC") : "Input is stopped")
+                    Text(model.freewheelLabel ?? (model.inputStarting ? "Waiting for microphone access…" : model.inputRunning ? (model.locked ? "LTC locked" : "Input enabled · waiting for LTC") : "Input is stopped"))
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(model.inputRunning ? .mint : .orange)
+                        .foregroundStyle(model.isFreewheeling ? Color.yellow : model.inputRunning ? .mint : .orange)
                     Spacer()
                     Button(model.inputStarting ? "Starting…" : model.inputRunning ? "Enabled" : "Start LTC Input") { model.startInput() }
                         .disabled(model.inputRunning || model.selectedDevice == nil || model.operationBlocked)
                 }
                 Text(model.inputStarting ? "Approve the macOS microphone prompt so ProCue can read this audio input." : "Route Playback’s LTC to this input channel. You can arm before Playback starts; waiting for LTC is normal.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
+                FreewheelSetting(model: model)
             }
         }
     }

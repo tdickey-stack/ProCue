@@ -19,6 +19,7 @@ struct PCInput {
     ltc_off_t position;
     PCFrame queue[PC_QUEUE_SIZE];
     _Atomic uint32_t head, tail, overruns, peakBits;
+    _Atomic double lastBufferTime;
     _Atomic int32_t error;
 };
 
@@ -27,6 +28,7 @@ PCInput *pc_input_create(void) {
     PCInput *input = calloc(1, sizeof(PCInput));
     if (input) {
         atomic_init(&input->head, 0); atomic_init(&input->tail, 0);
+        atomic_init(&input->lastBufferTime, 0);
         atomic_init(&input->overruns, 0); atomic_init(&input->peakBits, 0); atomic_init(&input->error, 0);
     }
     return input;
@@ -39,6 +41,7 @@ int pc_input_prepare_decoder(PCInput *input, double sampleRate, double fps) {
     input->sampleRate = sampleRate;
     input->position = 0;
     atomic_store(&input->head, 0); atomic_store(&input->tail, 0);
+    atomic_store(&input->lastBufferTime, 0);
     atomic_store(&input->overruns, 0); atomic_store(&input->error, 0); atomic_store(&input->peakBits, 0);
     return input->decoder != NULL;
 }
@@ -52,6 +55,7 @@ void pc_input_feed(PCInput *input, float *samples, size_t count) {
     input->position += count;
     LTCFrameExt decoded;
     const double now = pc_host_seconds();
+    atomic_store_explicit(&input->lastBufferTime, now, memory_order_relaxed);
     while (ltc_decoder_read(input->decoder, &decoded)) {
         SMPTETimecode tc; ltc_frame_to_time(&tc, &decoded.ltc, 0);
         // Reject malformed BCD before converting it into plausible-looking fields.
@@ -168,3 +172,4 @@ float pc_input_peak(PCInput *input) { uint32_t bits = atomic_load(&input->peakBi
 uint32_t pc_input_overruns(PCInput *input) { return atomic_load(&input->overruns); }
 int32_t pc_input_error(PCInput *input) { return atomic_load(&input->error); }
 double pc_input_sample_rate(PCInput *input) { return input->sampleRate; }
+double pc_input_last_buffer_time(PCInput *input) { return atomic_load_explicit(&input->lastBufferTime, memory_order_relaxed); }

@@ -21,6 +21,7 @@ float pc_input_peak(PCInput *input);
 uint32_t pc_input_overruns(PCInput *input);
 int32_t pc_input_error(PCInput *input);
 double pc_input_sample_rate(PCInput *input);
+double pc_input_last_buffer_time(PCInput *input);
 double pc_host_seconds(void);
 
 // Offline diagnostic/test path uses the same decoder and frame queue as HAL input.

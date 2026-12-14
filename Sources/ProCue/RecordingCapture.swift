@@ -26,6 +26,11 @@ struct RecordingSongIdentity: Hashable {
     let arrangementID: String?
     let playlist: PlaylistReference?
     init(_ target: SlideTarget) {
-        presentationID = target.presentationID; arrangementID = target.arrangementID; playlist = target.playlist
+        presentationID = target.presentationID.lowercased(); arrangementID = target.arrangementID?.lowercased()
+        playlist = target.playlist.map { PlaylistReference(playlistID: $0.playlistID.lowercased(), itemID: $0.itemID.lowercased()) }
+    }
+    init(_ presentation: Presentation) {
+        presentationID = presentation.id.uuid.lowercased(); arrangementID = presentation.arrangementID?.lowercased()
+        playlist = presentation.playlist.map { PlaylistReference(playlistID: $0.playlistID.lowercased(), itemID: $0.itemID.lowercased()) }
     }
 }

@@ -17,6 +17,10 @@ struct ShowEditHistory {
     }
     var undoEntries: [Entry] = []
     var redoEntries: [Entry] = []
+    /// An empty show may still have cue timing that Undo/Redo must restore.
+    var containsCueTiming: Bool {
+        (undoEntries + redoEntries).contains { !$0.before.show.cues.isEmpty || !$0.after.show.cues.isEmpty }
+    }
     mutating func record(_ name: String, before: ShowEditSnapshot, after: ShowEditSnapshot, groupingKey: String?) {
         guard before.show != after.show else { return }
         if let groupingKey, redoEntries.isEmpty, let last = undoEntries.last,

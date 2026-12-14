@@ -43,8 +43,8 @@ struct LiveTransportNotice: View {
                 Text("Recording paused · Existing cue range").font(.system(size: 12, weight: .bold)).foregroundStyle(.orange)
                 Text("\(overlap.song): \(overlap.cueCount) cues, \(Timecode(frameNumber: overlap.firstFrame, rate: model.show.rate).description)–\(Timecode(frameNumber: overlap.lastFrame, rate: model.show.rate).description)")
                     .font(.system(size: 11)).lineLimit(compact ? 2 : 3)
-                Text("Use Punch In to replace a section, or New Take for the whole selected song. Adding alongside keeps both sets active.").font(.system(size: 10)).foregroundStyle(.secondary)
-                Button("Punch In Selected Song") { model.restartAsPunchIn() }.controlSize(.small)
+                Text("Replace Slides updates only the slides you trigger. Overwrite Section erases old cues while recording, including blanks. Adding alongside keeps existing cues.").font(.system(size: 10)).foregroundStyle(.secondary)
+                Button("Replace Slides in Selected Song") { model.restartAsReplaceSlides() }.controlSize(.small)
                 HStack {
                     Button("Stop Recording") { model.stop() }
                     Button("Add Alongside") { model.allowRecordingOverlap() }
@@ -71,7 +71,7 @@ struct NextCueDisplay: View {
             if let current = model.activeCue {
                 Text("CURRENT · \(current.target.presentationName) · Slide \(current.target.slideIndex + 1) · \(current.label.replacingOccurrences(of: "\n", with: " "))")
                     .font(.system(size: compact ? 9 : 11, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
-            } else if !model.locked {
+            } else if !model.hasPlaybackClock {
                 Text("Waiting for timecode").font(.system(size: compact ? 9 : 11)).foregroundStyle(.secondary)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)

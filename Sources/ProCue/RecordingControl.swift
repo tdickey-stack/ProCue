@@ -10,15 +10,19 @@ struct RecordingControl: View {
     var body: some View {
         HStack(spacing: 0) {
             Button { model.requestRecording() } label: {
-                Label(compact ? model.compactRecordButtonTitle : model.recordButtonTitle,
-                      systemImage: active ? "stop.fill" : "record.circle")
+                HStack(spacing: compact ? 4 : 6) {
+                    Image(systemName: active ? "stop.fill" : "record.circle")
+                    Text(compact ? model.compactRecordButtonTitle : model.recordButtonTitle)
+                        .lineLimit(compact ? 2 : 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                     .font(.system(size: compact ? 11 : 13, weight: .semibold))
-                    .frame(minWidth: compact ? 78 : 126, minHeight: height)
+                    .frame(minWidth: compact ? 78 : 126, maxWidth: compact ? 78 : nil, minHeight: height)
                     .padding(.horizontal, compact ? 4 : 8)
                     .contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(!model.canToggleRecording)
                 .accessibilityLabel(model.recordButtonTitle)
-                .help(active ? "End recording without stopping timecode. ⌘⇧R" : "Start \(model.selectedRecordingMode.rawValue) at the current timecode. ⌘⇧R")
+                .help(active ? "End recording without stopping timecode. ⌘⇧R" : "\(model.selectedRecordingMode.detail) ⌘⇧R")
             Rectangle().fill(.white.opacity(0.16)).frame(width: 1, height: height - 10)
             Menu {
                 Picker("Recording mode", selection: Binding(get: { model.selectedRecordingMode }, set: model.setRecordingMode)) {
@@ -30,7 +34,7 @@ struct RecordingControl: View {
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .disabled(!model.canSelectRecordingMode)
                 .accessibilityLabel("Recording mode: \(model.selectedRecordingMode.rawValue)")
-                .help("Choose Punch In, New Take, or Add Cues")
+                .help("Choose Add Cues, Replace Slides, or Overwrite Section")
         }
         .foregroundStyle(model.canToggleRecording ? Color.white : .secondary)
         .background(active ? Color.red.opacity(0.8) : Color.red.opacity(0.18), in: RoundedRectangle(cornerRadius: compact ? 5 : 7))

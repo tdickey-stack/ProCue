@@ -109,7 +109,7 @@ struct ShowView: View {
     @ObservedObject var model: AppModel
     @State private var showingRecordingReview = false
     private var compact: Bool { model.layout == .compact }
-    private var stateColor: Color { model.waitingForTimecode ? .orange : model.mode == .record ? .red : model.locked ? .mint : .orange }
+    private var stateColor: Color { model.isFreewheeling ? .yellow : model.waitingForTimecode ? .orange : model.mode == .record ? .red : model.locked ? .mint : .orange }
     var body: some View {
         Group {
             if compact { compactBody }
@@ -138,14 +138,14 @@ struct ShowView: View {
         Text(model.clockText)
             .font(.system(size: compact ? 40 : 64, weight: .medium, design: .monospaced))
             .monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
-            .foregroundStyle(model.locked ? .white : .white.opacity(model.outputSuppressed ? 0.75 : 0.4))
+            .foregroundStyle(model.isFreewheeling ? Color.yellow : model.locked ? .white : .white.opacity(model.outputSuppressed ? 0.75 : 0.4))
             .accessibilityLabel("Timecode \(model.clockText)")
     }
     private var statusStrip: some View {
         HStack(spacing: 7) {
             Circle().fill(stateColor).frame(width: 6, height: 6)
             Text(model.mode == .idle && !model.manualTakeoverActive ? model.timecodeState : model.transportLabel)
-                .fontWeight(.bold).lineLimit(1)
+                .fontWeight(.bold).lineLimit(1).monospacedDigit().foregroundStyle(model.isFreewheeling ? Color.yellow : .primary)
             Spacer(minLength: 4)
             Text(model.show.rate.title)
             if compact {

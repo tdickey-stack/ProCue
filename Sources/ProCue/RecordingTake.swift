@@ -2,14 +2,21 @@ import Foundation
 import ProCueCore
 
 enum RecordingTakeKind: String, CaseIterable, Identifiable {
-    case punchIn = "Punch In", newTake = "New Take", addCues = "Add Cues"
+    case addCues = "Add Cues", replaceSlides = "Replace Slides", overwriteSection = "Overwrite Section"
     var id: Self { self }
     var undoName: String { self == .addCues ? "Record Cues" : rawValue }
     var menuTitle: String {
         switch self {
-        case .punchIn: "Punch In (replace section)"
-        case .newTake: "New Take (replace song)"
         case .addCues: "Add Cues (keep existing)"
+        case .replaceSlides: "Replace Slides (only slides you trigger)"
+        case .overwriteSection: "Overwrite Section (including blank sections)"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .addCues: "Adds cues without replacing existing cues."
+        case .replaceSlides: "Replaces previous cues for each slide you trigger. Untouched slides stay unchanged."
+        case .overwriteSection: "Erases old cues between Record and Stop, even with no slide inputs. Timecode gaps are preserved."
         }
     }
 }
@@ -17,7 +24,8 @@ enum RecordingTakeKind: String, CaseIterable, Identifiable {
 struct RecordingTakeSnapshot {
     let presentation: Presentation
     let show: CueShow
-    var cues: [Cue] { show.cues.filter { $0.target.presentationID == presentation.id.uuid } }
+    var identity: RecordingSongIdentity { RecordingSongIdentity(presentation) }
+    var cues: [Cue] { show.cues.filter { RecordingSongIdentity($0.target) == identity } }
 }
 
 struct RecordingTakeSession {
@@ -25,41 +33,46 @@ struct RecordingTakeSession {
     let kind: RecordingTakeKind
     let identity: RecordingSongIdentity
     let originalIDs: Set<UUID>
-    var replacedSong = false
+    private let originalCues: [Cue]
     private var segmentID: UUID?
     private var start = 0
     private var end = 0
-    private var hasCapture = false
     private var lastFrame: Int?
     private var resumeAtCurrentFrame = false
 
     init(request: RecordingTakeSnapshot, kind: RecordingTakeKind) throws {
-        guard let first = request.presentation.slides.first(where: \.enabled) else {
+        guard request.presentation.slides.contains(where: \.enabled) else {
             throw ProCueError.api("The selected arrangement has no enabled slides.")
         }
-        self.request = request; self.kind = kind
-        identity = RecordingSongIdentity(try request.presentation.target(at: first.index))
-        originalIDs = Set(request.cues.map(\.id))
+        self.request = request; self.kind = kind; identity = request.identity
+        originalCues = request.cues
+        originalIDs = Set(originalCues.map(\.id))
     }
     mutating func advance(frame: Int, firstVerifiedFrame: Int, segmentID: UUID) throws {
-        guard kind == .punchIn else { return }
+        guard kind == .overwriteSection else { return }
         if let lastFrame, frame < lastFrame {
-            throw ProCueError.api("Timecode moved backward. Punch In stopped; start another punch at the new position. Undo restores this punch.")
+            throw ProCueError.api("Timecode moved backward. Overwrite Section stopped; start recording again at the new position. Undo restores this pass.")
         }
         if self.segmentID != segmentID || resumeAtCurrentFrame {
-            self.segmentID = segmentID; start = resumeAtCurrentFrame ? frame : firstVerifiedFrame; hasCapture = false
+            self.segmentID = segmentID; start = resumeAtCurrentFrame ? frame : firstVerifiedFrame
             resumeAtCurrentFrame = false
         }
         end = frame; lastFrame = frame
     }
-    mutating func pauseForOverlap() { resumeAtCurrentFrame = true; hasCapture = false }
-    mutating func markCapture() {
-        hasCapture = true
-        if kind == .newTake { replacedSong = true }
+    mutating func pauseForOverlap() { resumeAtCurrentFrame = true }
+
+    /// Only original cues inside the current verified segment are erased. Cues
+    /// captured during this pass survive later clock ticks, and gaps are not swept.
+    func sectionRemovalIDs() -> Set<UUID> {
+        guard kind == .overwriteSection, segmentID != nil else { return [] }
+        return Set(originalCues.filter { (start...max(start, end)).contains($0.frame) }.map(\.id))
     }
-    func removalIDs(includingNewCapture: Bool = false) -> Set<UUID> {
-        if kind == .newTake { return replacedSong ? [] : originalIDs }
-        guard kind == .punchIn, segmentID != nil, hasCapture || includingNewCapture else { return [] }
-        return Set(request.cues.filter { (start...max(start, end)).contains($0.frame) }.map(\.id))
+    /// Use slide position within the exact song/arrangement/playlist occurrence,
+    /// never its old timecode. Include this pass's cues so the latest input wins.
+    func slideRemovalIDs(for target: SlideTarget, in show: CueShow) -> Set<UUID> {
+        guard kind == .replaceSlides, RecordingSongIdentity(target) == identity else { return [] }
+        return Set(show.cues.filter {
+            RecordingSongIdentity($0.target) == identity && $0.target.slideIndex == target.slideIndex
+        }.map(\.id))
     }
 }

@@ -99,6 +99,9 @@ struct LogEntry: Identifiable {
     @Published var internalStartText = "00:00:00:00"
     @Published private(set) var autoDetectRate = true
     @Published private(set) var detectedRate: FrameRate?
+    @Published private(set) var freewheelSeconds: Int
+    @Published private(set) var freewheelTenths: Int?
+    private let preferences: UserDefaults
     @Published var selectedCue: UUID? {
         didSet { if selectedCue != nil { selectedSongID = nil } }
     }
@@ -122,6 +125,8 @@ struct LogEntry: Identifiable {
     }
 
     private var engine = ChaseEngine()
+    private var freewheel = LTCFreewheel()
+    private var lastFollowLabel: Int?
     private var recordingEchoes = RecordingEchoFilter()
     private var recordingRanges = RecordingRangeGuard()
     private var recordingTake: RecordingTakeSession?
@@ -162,11 +167,16 @@ struct LogEntry: Identifiable {
     private var lastLTCReceived: Double?
     private var activity: NSObjectProtocol?
     private let recoveryURL: URL
+    private let ltcEvents: LTCEventLog
 
     init(recoveryDirectory: URL? = nil, preferences: UserDefaults = .standard) {
+        self.preferences = preferences
+        let savedDuration = preferences.object(forKey: "ltcFreewheelSeconds") as? Int ?? 3
+        freewheelSeconds = (0...10).contains(savedDuration) ? savedDuration : 3
         let supportName = Bundle.main.object(forInfoDictionaryKey: "ProCueLocalPreview") as? Bool == true ? "ProCue Timeline Preview" : "ProCue"
         let support = recoveryDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(supportName, isDirectory: true)
         recoveryURL = support.appendingPathComponent("Recovery.procue")
+        ltcEvents = LTCEventLog(directory: support)
         windowPreferences = WindowPreferences(defaults: preferences)
         cueListPreferences = CueListPreferences(defaults: preferences)
         cueListSort = cueListPreferences.sort
@@ -217,7 +227,7 @@ struct LogEntry: Identifiable {
     func clearRecordingFeedback() { recordingReceipt = nil }
     var nextCue: Cue? { show.cueAfter(frame: currentFrame ?? playbackFrame ?? -1) }
     var activeCue: Cue? { mode == .follow ? sortedCues.first(where: { $0.id == lastFired }) : nil }
-    var nextCueCountdown: String { guard locked, let currentFrame else { return "—" }; return show.nextCueCountdown(at: currentFrame) ?? "Done" }
+    var nextCueCountdown: String { guard hasPlaybackClock, let currentFrame else { return "—" }; return show.nextCueCountdown(at: currentFrame) ?? "Done" }
     var canEditShow: Bool { !showLocked && !isArmed && !operationBlocked }
     var followsCueList: Bool { autoFollowCueList && mode == .follow }
     func resetCueIndicators() { lastFired = nil; playbackFrame = nil }
@@ -230,17 +240,31 @@ struct LogEntry: Identifiable {
               let section = cueListSections.first(where: { $0.cues.contains(where: { $0.id == cue.id }) }) else { return nil }
         return sectionIsCollapsed(section) ? section.id.uuidString : cue.id.uuidString + "/cue"
     }
-    var waitingForTimecode: Bool { isArmed && !locked }
+    var isFreewheeling: Bool { freewheelTenths != nil }
+    var hasPlaybackClock: Bool { locked || isFreewheeling }
+    var waitingForTimecode: Bool { isArmed && !hasPlaybackClock }
+    var freewheelLabel: String? {
+        freewheelTenths.map { "FREEWHEEL · \($0 / 10).\($0 % 10)s" }
+    }
+    func setFreewheelSeconds(_ seconds: Int) {
+        guard !isArmed, !operationBlocked, (0...10).contains(seconds) else { return }
+        freewheelSeconds = seconds
+        preferences.set(seconds, forKey: "ltcFreewheelSeconds")
+    }
     var recordingTakeKind: RecordingTakeKind { recordingTake?.kind ?? .addCues }
     var recordButtonTitle: String {
         if preparingRecording { return "Cancel Record" }
-        if mode == .record { return recordingTakeKind == .punchIn ? "Punch Out" : "Stop Recording" }
+        if mode == .record { return "Stop Recording" }
         return selectedRecordingMode.rawValue
     }
     var compactRecordButtonTitle: String {
         if preparingRecording { return "Cancel" }
-        if mode == .record { return recordingTakeKind == .punchIn ? "Punch Out" : "End Take" }
-        return selectedRecordingMode.rawValue
+        if mode == .record { return "End Record" }
+        switch selectedRecordingMode {
+        case .addCues: return "Add Cues"
+        case .replaceSlides: return "Replace\nSlides"
+        case .overwriteSection: return "Overwrite\nSection"
+        }
     }
     var canToggleRecording: Bool {
         if preparingRecording || mode == .record { return !updateInProgress }
@@ -251,8 +275,15 @@ struct LogEntry: Identifiable {
         guard canSelectRecordingMode else { return }
         selectedRecordingMode = kind
     }
-    var followButtonTitle: String { mode == .follow ? (locked ? "Following" : "Follow Armed") : "Arm Follow" }
-    var transportLabel: String { if manualTakeoverActive { return "MANUAL CONTROL" }; if recordingOverlap != nil { return "RECORD PAUSED" }; return isArmed ? (waitingForTimecode ? "ARMED · WAITING" : mode == .record ? (recordingTakeKind == .punchIn ? "PUNCH IN" : recordingTakeKind == .newTake ? "NEW TAKE" : "RECORDING") : "FOLLOWING") : "IDLE" }
+    var followButtonTitle: String { mode == .follow ? (hasPlaybackClock ? "Following" : "Follow Armed") : "Arm Follow" }
+    var transportLabel: String {
+        if manualTakeoverActive { return "MANUAL CONTROL" }
+        if recordingOverlap != nil { return "RECORD PAUSED" }
+        if let freewheelLabel { return freewheelLabel }
+        if waitingForTimecode { return "ARMED · WAITING" }
+        if mode == .record { return recordingTakeKind.rawValue.uppercased() }
+        return mode == .follow ? "FOLLOWING" : "IDLE"
+    }
     private var sourceReadyToArm: Bool { usesInternalClock || inputRunning }
     var canRecord: Bool {
         sourceReadyToArm && !manualTakeoverActive && !showLocked && !operationBlocked && !persistenceError && (simulation || connected) &&
@@ -271,8 +302,9 @@ struct LogEntry: Identifiable {
     var canFollow: Bool { sourceReadyToArm && !manualTakeoverActive && !operationBlocked && show.cues.contains(where: \.enabled) && (dryRun || simulation || connected) }
     var usesInternalClock: Bool { simulation || timecodeSource == .internalClock }
     var clockRunning: Bool { simulation ? simulatedRunning : internalClockRunning }
-    var timecodeHeading: String { simulation ? "REHEARSAL CLOCK" : usesInternalClock ? "INTERNAL CLOCK" : "INCOMING LTC" }
+    var timecodeHeading: String { isFreewheeling ? "ESTIMATED LTC" : simulation ? "REHEARSAL CLOCK" : usesInternalClock ? "INTERNAL CLOCK" : "INCOMING LTC" }
     var timecodeState: String {
+        if let freewheelLabel { return freewheelLabel }
         if usesInternalClock { return clockRunning ? "INTERNAL RUNNING" : "CLOCK PAUSED" }
         return locked ? "LTC LOCKED" : inputRunning ? "WAITING FOR LTC" : "INPUT STOPPED"
     }
@@ -344,9 +376,14 @@ struct LogEntry: Identifiable {
         Mode: \(mode.rawValue) | Timecode: \(clockText) | Locked: \(locked)
         Source: \(timecodeHeading) | Input running: \(inputRunning) | Internal clock running: \(clockRunning)
         Rate: \(show.rate.title) | Detected: \(detectedRate?.title ?? "none")
+        Follow freewheel: \(freewheelSeconds) s | State: \(freewheelLabel ?? "inactive")
+        Audio input: \(selectedDevice?.name ?? "none") | Channel: \(channel + 1) | Sample rate: \(sampleRate) Hz | Queue overruns: \(overruns)
         ProPresenter: \(connection) | Connected: \(connected) | Dry Run: \(outputSuppressed)
         Manual takeover: \(manualTakeoverActive) | Status: \(status)
         Error: \(errorMessage ?? "none")
+
+        Recent external LTC events (includes previous sessions, UTC):
+        \(ltcEvents.report)
 
         Recent activity (oldest first):
         \(activity)
@@ -383,6 +420,8 @@ struct LogEntry: Identifiable {
             engine.reset(); rateSamples = 0; overruns = 0
             rateDetector.reset(); detectedRate = nil; lastLTCReceived = nil
             inputRunning = true; sampleRate = pc_input_sample_rate(audio)
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+            ltcEvents.record("ProCue \(version) · LTC input started at \(Int(sampleRate)) Hz, channel \(channel + 1), show \(show.rate.title).")
             UserDefaults.standard.set(deviceUID, forKey: "audioDeviceUID")
             UserDefaults.standard.set(channel, forKey: "audioChannel")
             status = "Listening for LTC on \(device.name), channel \(channel + 1)."
@@ -392,7 +431,7 @@ struct LogEntry: Identifiable {
     }
     func stopInput(reason: String = "LTC input stopped.") {
         stop(reason)
-        if inputRunning { pc_input_stop(audio) }
+        if inputRunning { pc_input_stop(audio); ltcEvents.endInput() }
         inputRunning = false; peak = 0; engine.reset(); locked = false
         internalClock.pause(now: pc_host_seconds(), rate: show.rate); internalClockRunning = false
         rateDetector.reset(); detectedRate = nil; lastLTCReceived = nil
@@ -401,6 +440,7 @@ struct LogEntry: Identifiable {
     }
     func stop(_ reason: String = "Stopped. All pending cues cancelled.") {
         let wasFollowing = mode == .follow
+        resetFreewheel("Transport stopped.")
         recordingPreparationID = nil
         recordingPreparationTask?.cancel(); recordingPreparationTask = nil
         if preparingRecording { preparingRecording = false; busy = false }
@@ -416,7 +456,7 @@ struct LogEntry: Identifiable {
     func requestRecording() {
         if preparingRecording { stop("Recording preparation cancelled. Timecode continues."); return }
         if mode == .record {
-            stop(recordingTakeKind == .punchIn ? "Punched out. Timecode continues; Undo restores this punch." : "Recording stopped. Timecode continues.")
+            stop("Recording stopped. Timecode continues; Undo restores this pass.")
             return
         }
         guard mode == .idle, canRecord else { return }
@@ -460,10 +500,10 @@ struct LogEntry: Identifiable {
             if mode != .record { recordingTake = nil }
         } catch { recordingTake = nil; fail(error) }
     }
-    func restartAsPunchIn() {
+    func restartAsReplaceSlides() {
         guard mode == .record, recordingOverlap != nil else { return }
-        stop("Starting a punch for the selected song at the current timecode.")
-        setRecordingMode(.punchIn)
+        stop("Starting Replace Slides for the selected song at the current timecode.")
+        setRecordingMode(.replaceSlides)
         requestRecording()
     }
     func arm(_ requested: ChaseEngine.Mode) {
@@ -510,6 +550,7 @@ struct LogEntry: Identifiable {
             clearRecordingSignal(); recordedStartingSongs.removeAll()
             if engine.locked, let frame = engine.currentFrame {
                 trackRecordingClock(RecordingClockSample(hostTime: pc_host_seconds(), value: .internalFrame(frame, show.rate)), verifiedRate: show.rate)
+                guard advanceOverwrite(at: frame) else { return }
                 flushBufferedRecording()
             }
         }
@@ -564,8 +605,8 @@ struct LogEntry: Identifiable {
         guard engine.mode == .record, recordingOverlap == nil else { return }
         if let conflict = recordingRanges.conflict(at: frame, lookahead: Int((3 * show.rate.fps).rounded())) {
             recordingOverlap = conflict
-            if recordingTakeKind == .punchIn { recordingTake?.pauseForOverlap(); bufferedRecording.removeAll() }
-            log("Recording paused before existing range: \(conflict.song). Choose Punch In Selected Song, Add Alongside, or Stop.")
+            if recordingTake != nil { recordingTake?.pauseForOverlap(); bufferedRecording.removeAll() }
+            log("Recording paused before existing range: \(conflict.song). Choose Replace Slides, Add Alongside, or Stop.")
         }
     }
     func allowRecordingOverlap() {
@@ -580,16 +621,63 @@ struct LogEntry: Identifiable {
         recordingEchoes.reset()
     }
     private func suspendTimecode(_ reason: String) {
-        if engine.locked { cancelPendingOutput() }
+        if engine.locked && !freewheel.running { cancelPendingOutput() }
         engine.suspend(reason)
     }
-    private func checkTimecodeFreshness() {
+    private var followPosition: Int? {
+        freewheel.cursor ?? (engine.locked ? engine.currentFrame : nil)
+    }
+    private func resetFreewheel(_ reason: String) {
+        if freewheel.running {
+            cancelPendingOutput()
+            ltcEvents.record("Freewheel cancelled. \(reason)")
+        }
+        freewheel.reset()
+        lastFollowLabel = nil
+        if freewheelTenths != nil { freewheelTenths = nil }
+    }
+    private func advanceFreewheel(now: Double) {
+        guard engine.mode == .follow, inputRunning, !usesInternalClock, !manualTakeoverActive else { return }
+        switch freewheel.advance(now: now, show: show) {
+        case .idle: break
+        case let .running(tenths, cue):
+            if freewheelTenths == nil {
+                ltcEvents.record("Freewheel started. Limit \(freewheelSeconds) s from the last locked LTC frame.")
+            }
+            if freewheelTenths != tenths { freewheelTenths = tenths }
+            if let cue { enqueue(cue, at: now) }
+        case .expired:
+            cancelPendingOutput()
+            freewheelTenths = nil
+            if engine.locked { engine.suspend("Freewheel expired. Waiting for LTC.") }
+            ltcEvents.record("Freewheel ended at the time limit or midnight. Follow remains armed.")
+            log("Freewheel ended. Cues paused until LTC locks again.")
+        }
+    }
+    private func checkTimecodeFreshness(now: Double = pc_host_seconds()) {
+        advanceFreewheel(now: now)
         let wasLocked = engine.locked
-        engine.watchdog(now: pc_host_seconds())
-        if wasLocked && !engine.locked { cancelPendingOutput(); clearRecordingSignal() }
+        let previous = engine.currentFrame
+        engine.watchdog(now: now)
+        if wasLocked && !engine.locked {
+            if inputRunning {
+                reportLTCLoss(at: previous, now: now, lastWord: lastLTCReceived, reason: "No advancing LTC for 250 ms.")
+            }
+            if !freewheel.running { cancelPendingOutput() }
+            clearRecordingSignal()
+        }
+    }
+    private func reportLTCLoss(at position: Int?, now: Double, lastWord: Double?, reason: String) {
+        let timecode = position.map { Timecode(frameNumber: $0, rate: show.rate).description } ?? clockText
+        let lastBuffer = pc_input_last_buffer_time(audio)
+        let audioAge = lastBuffer > 0 ? "\(Int(max(0, now - lastBuffer) * 1000)) ms" : "unknown"
+        let wordAge = lastWord.map { "\(Int(max(0, now - $0) * 1000)) ms" } ?? "unknown"
+        let level = String(format: "%.4f", pc_input_peak(audio))
+        ltcEvents.lost(at: now, details: "at \(timecode) (\(engine.mode.rawValue)). \(reason) Previous decoded word age \(wordAge), audio buffer age \(audioAge), peak \(level).")
     }
     private var transportStatus: String {
         if manualTakeoverActive { return "Manual takeover active. ProCue sends no cues. Enable ProCue to resume Follow automatically." }
+        if freewheel.running { return "LTC interrupted. Follow is running on estimated timecode until LTC locks or the timer expires." }
         if recordingOverlap != nil { return "Recording paused: review the existing cue range before adding another take." }
         if engine.mode != .idle && !engine.locked {
             return "\(engine.mode == .record ? "Record" : "Follow") armed · \(engine.stopReason ?? "Waiting for timecode.")"
@@ -602,8 +690,7 @@ struct LogEntry: Identifiable {
         if engine.mode == .follow { return "Chasing timecode. On relock, restore the latest cue, then follow forward." }
         return engine.stopReason ?? status
     }
-    private func tick() {
-        let now = pc_host_seconds()
+    func tick(now: Double = pc_host_seconds()) {
         let previousMode = engine.mode
         if simulation, simulatedRunning {
             let frame = simulationBase + Int((now - simulationStart) * show.rate.fps)
@@ -634,17 +721,19 @@ struct LogEntry: Identifiable {
                 receiveLTCFrame(frame, now: now)
             }
         }
-        checkTimecodeFreshness()
+        checkTimecodeFreshness(now: now)
         if previousMode != .idle && engine.mode == .idle {
             stop(engine.stopReason ?? "Transport stopped.")
         }
         if now - lastUITick >= 1.0 / 30 {
             lastUITick = now
-            if locked != engine.locked { locked = engine.locked }
+            let realLock = engine.locked && !freewheel.running
+            if locked != realLock { locked = realLock }
             if mode != engine.mode { mode = engine.mode }
-            if engine.locked, engine.mode == .follow, playbackFrame != engine.currentFrame { playbackFrame = engine.currentFrame }
-            if (!usesInternalClock || clockRunning), currentFrame != engine.currentFrame { currentFrame = engine.currentFrame }
-            if let frame = engine.currentFrame {
+            let position = engine.mode == .follow ? followPosition : engine.currentFrame
+            if engine.mode == .follow, let position, playbackFrame != position { playbackFrame = position }
+            if (!usesInternalClock || clockRunning), currentFrame != position { currentFrame = position }
+            if let frame = position {
                 let text = Timecode(frameNumber: frame, rate: show.rate).description
                 if clockText != text { clockText = text }
             }
@@ -659,38 +748,74 @@ struct LogEntry: Identifiable {
     /// Shared by the audio input and deterministic decoder/integration checks.
     func receiveLTCFrame(_ frame: PCFrame, now: Double) {
         guard now - frame.hostSeconds < 0.15 else {
-            recoverInputDelay("Timecode processing fell behind."); return
+            recoverInputDelay("Timecode processing fell behind by \(Int((now - frame.hostSeconds) * 1000)) ms.", now: now); return
         }
-        if let previous = lastLTCReceived, frame.hostSeconds - previous > engine.lossTimeout {
+        let wasLocked = engine.locked, previous = engine.currentFrame, previousWord = lastLTCReceived
+        let previousGeneration = rateDetector.generation
+        defer {
+            if wasLocked && !engine.locked {
+                var reason = engine.stopReason ?? "Waiting for LTC."
+                if rateDetector.generation != previousGeneration { reason += " Decoder timing or format discontinuity." }
+                if let fps = rateDetector.measuredFPS { reason += String(format: " Measured %.4f fps.", fps) }
+                reportLTCLoss(at: previous, now: now, lastWord: previousWord, reason: reason)
+            } else if !wasLocked && engine.locked, let position = engine.currentFrame {
+                ltcEvents.locked(at: now, details: "at \(Timecode(frameNumber: position, rate: show.rate).description), \(show.rate.title).")
+            }
+        }
+        let elapsed = lastLTCReceived.map { frame.hostSeconds - $0 }
+        if let elapsed, elapsed >= engine.lossTimeout {
             rateDetector.reset(preservingRate: true); detectedRate = nil
         }
         lastLTCReceived = frame.hostSeconds
         guard frame.reverse == 0 else {
+            resetFreewheel("Reverse LTC.")
             rateDetector.reset(); detectedRate = nil; clearRecordingSignal()
             suspendTimecode("Waiting for forward LTC."); return
         }
-        let generation = rateDetector.generation
-        let detected = rateDetector.observe(sampleStart: frame.sampleStart, sampleEnd: frame.sampleEnd,
-                                            sampleRate: frame.sampleRate, dropFrame: frame.dropFrame != 0)
-        if rateDetector.generation != generation { clearRecordingSignal() }
-        if detectedRate != detected { detectedRate = detected }
         let sample = RecordingClockSample(hostTime: frame.hostSeconds, value: .ltc(hours: Int(frame.hours), minutes: Int(frame.minutes),
             seconds: Int(frame.seconds), frames: Int(frame.frames), drop: frame.dropFrame != 0))
+        if engine.mode == .follow {
+            let label = sample.frame(at: show.rate)
+            if let label, label != lastFollowLabel, freewheel.agrees(with: label, at: frame.hostSeconds) {
+                lastFollowLabel = label
+            } else {
+                resetFreewheel("LTC stopped advancing, changed format or moved to another position.")
+                lastFollowLabel = label
+            }
+        }
+        var forwardWordDelta: Int?
+        if engine.mode == .follow, engine.locked, let prior = engine.currentFrame,
+           let elapsed, elapsed > 0, elapsed < engine.lossTimeout, rateDetector.rate == show.rate.ltcRate,
+           let number = sample.frame(at: show.rate) {
+            forwardWordDelta = (number - prior) / show.rate.ltcFrameMultiplier
+        }
+        let generation = rateDetector.generation
+        let detected = rateDetector.observe(sampleStart: frame.sampleStart, sampleEnd: frame.sampleEnd,
+                                            sampleRate: frame.sampleRate, dropFrame: frame.dropFrame != 0,
+                                            forwardWordDelta: forwardWordDelta)
+        if rateDetector.generation != generation { clearRecordingSignal() }
+        if detectedRate != detected { detectedRate = detected }
         trackRecordingClock(sample, verifiedRate: detected == show.rate.ltcRate ? show.rate : nil)
         guard let detected else {
             rateSamples = 0; suspendTimecode("Verifying LTC rate… waiting for steady timecode."); return
         }
-        if autoDetectRate, !showLocked, show.cues.isEmpty, show.rate != detected {
+        // Erasing the last cue during an overwrite does not make an established
+        // show eligible for a rate change (or clear this pass's undo history).
+        if autoDetectRate, !showLocked, show.cues.isEmpty, !editHistory.containsCueTiming, recordingTake?.request.show.cues.isEmpty != false, show.rate != detected {
             suspendTimecode("Detected \(detected.title). Acquiring timecode…")
             clearShowHistory(); show.rate = detected; changed()
         }
         guard detected == show.rate.ltcRate, let number = sample.frame(at: show.rate) else {
+            resetFreewheel("Incompatible LTC rate or label.")
             rateSamples = 0; clearRecordingSignal()
             suspendTimecode("Incoming LTC is \(detected.title); this show needs \(show.rate.ltcRate.title). Waiting for the matching rate."); return
         }
         rateSamples += 1
         if rateSamples >= 3 {
-            accept(frame: number, at: frame.hostSeconds)
+            accept(frame: number, at: frame.hostSeconds, bridgedLTCWords: rateDetector.bridgedWords)
+            if rateDetector.bridgedWords > 0, engine.locked {
+                ltcEvents.record("Follow kept lock at \(Timecode(frameNumber: number, rate: show.rate).description). Missing LTC words: \(rateDetector.bridgedWords). Audio timing matched the next label.")
+            }
             if engine.locked, engine.mode == .idle, engine.stopReason?.hasPrefix("Verifying LTC") == true {
                 engine.stop("LTC locked at \(detected.title). Ready to record or follow.")
             }
@@ -698,9 +823,11 @@ struct LogEntry: Identifiable {
     }
     /// Old audio is discarded. Follow retains operator intent and chases once
     /// fresh LTC is verified; it never sends cues from the discarded backlog.
-    func recoverInputDelay(_ reason: String) {
+    func recoverInputDelay(_ reason: String, now: Double = pc_host_seconds()) {
+        resetFreewheel("Delayed audio input.")
         let following = engine.mode == .follow
         let hadSignal = engine.currentFrame != nil
+        if engine.locked { reportLTCLoss(at: engine.currentFrame, now: now, lastWord: lastLTCReceived, reason: reason) }
         rateDetector.reset(preservingRate: following); detectedRate = nil; rateSamples = 0
         lastLTCReceived = nil; clearRecordingSignal(); cancelPendingOutput()
         if following {
@@ -708,10 +835,20 @@ struct LogEntry: Identifiable {
             if hadSignal { log("\(reason) Discarded delayed LTC; Follow remains armed and will chase the current cue.") }
         } else { engine.reset("\(reason) Re-arm after the Mac recovers.") }
     }
-    private func accept(frame: Int, at now: Double) {
-        let wasLocked = engine.locked
-        let cues = engine.receive(frame: frame, now: now, show: show)
-        if wasLocked && !engine.locked { cancelPendingOutput() }
+    private func accept(frame: Int, at now: Double, bridgedLTCWords: Int = 0) {
+        let wasLocked = engine.locked, previous = engine.currentFrame
+        var cues = engine.receive(frame: frame, now: now, show: show, bridgedLTCWords: bridgedLTCWords)
+        if wasLocked && !engine.locked {
+            resetFreewheel("Timecode position changed.")
+            cancelPendingOutput()
+        }
+        if engine.mode == .follow, inputRunning, !usesInternalClock, engine.locked, previous != frame {
+            if freewheel.running {
+                freewheelTenths = nil
+                ltcEvents.record("Freewheel resynced at \(Timecode(frameNumber: frame, rate: show.rate).description).")
+            }
+            cues = freewheel.synchronize(frame: frame, at: now, show: show, seconds: freewheelSeconds, receivedCues: cues)
+        }
         if engine.locked, engine.mode == .record {
             if reviewedRecordingSegment != recordingClock.segmentID,
                let first = recordingClock.firstVerified(at: show.rate)?.frame {
@@ -719,7 +856,7 @@ struct LogEntry: Identifiable {
                 reviewRecordingRange(at: first)
             }
             reviewRecordingRange(at: frame)
-            guard advancePunch(at: frame) else { return }
+            guard advanceOverwrite(at: frame) else { return }
             flushBufferedRecording()
         }
         for cue in cues { enqueue(cue, at: now) }
@@ -950,7 +1087,7 @@ struct LogEntry: Identifiable {
         if !bufferedRecording.isEmpty { log("Discarded unverified recording events after a timecode interruption or seek.") }
         recordingStartTask?.cancel(); recordingStartTask = nil
         bufferedRecording.removeAll(); lastStartupForDedup = nil
-        guard recordStartingSlide, recordingTakeKind != .punchIn else { return }
+        guard recordStartingSlide, recordingTakeKind == .addCues else { return }
         let segmentID = recordingClock.segmentID, takeID = recordingUndoID
         if let client, !simulation {
             // Selection polling can lag a song change. Snapshot the actual focused
@@ -1020,33 +1157,35 @@ struct LogEntry: Identifiable {
             stop("Recording stopped: the selected song or arrangement changed. Start another recording for the new song.")
             return false
         }
-        guard advancePunch(at: engine.currentFrame ?? frame) else { return false }
-        if let take = recordingTake, take.kind == .newTake, !take.replacedSong,
-           show.cues.filter({ $0.target.presentationID == take.request.presentation.id.uuid }) != take.request.cues {
-            stop("The original cues changed. Press Record again before replacing this song."); return false
-        }
+        guard advanceOverwrite(at: engine.currentFrame ?? frame) else { return false }
         let cue = Cue(label: label, frame: frame, target: target)
-        let removed = recordingTake?.removalIDs(includingNewCapture: true) ?? []
+        let removed = recordingTake?.slideRemovalIDs(for: target, in: show) ?? []
         performShowEdit(recordingTakeKind.undoName, groupingKey: recordingUndoID.uuidString) {
             removeReplacedCues(removed)
             show.cues.append(cue); selectedCue = cue.id
+            // An empty overwritten section may temporarily remove the last cue.
+            // Restore its saved grid if this pass records another cue for the song.
+            if show.timelineGrids?[target.timelineSongKey] == nil,
+               let grid = recordingTake?.request.show.timelineGrids?[target.timelineSongKey] {
+                if show.timelineGrids == nil { show.timelineGrids = [:] }
+                show.timelineGrids?[target.timelineSongKey] = grid
+            }
             if let section = cueListSections.first(where: { $0.cues.contains(where: { $0.id == cue.id }) }) { collapsedCueSections.remove(section.id) }
         }
-        recordingTake?.markCapture()
         recordingReceipt = RecordingReceipt(cueID: cue.id, count: (recordingReceipt?.count ?? 0) + 1, capturedAt: Date())
         log("Recorded \(Timecode(frameNumber: frame, rate: show.rate).description) · \(label)")
         return true
     }
-    /// Only verified, continuous timecode belongs to a punch. No old cues are
-    /// removed from a segment until it has captured at least one new cue.
-    private func advancePunch(at frame: Int) -> Bool {
-        guard recordingTakeKind == .punchIn, engine.mode == .record, engine.locked else { return true }
+    /// Overwrite only the selected occurrence during verified, continuous input.
+    /// Blank recorded sections erase old cues too; arming without LTC does not.
+    private func advanceOverwrite(at frame: Int) -> Bool {
+        guard recordingTakeKind == .overwriteSection, engine.mode == .record, engine.locked else { return true }
         guard recordingOverlap == nil, let first = recordingClock.firstVerified(at: show.rate)?.frame else { return true }
         do {
             try recordingTake?.advance(frame: frame, firstVerifiedFrame: first, segmentID: recordingClock.segmentID)
-            let ids = recordingTake?.removalIDs() ?? []
+            let ids = recordingTake?.sectionRemovalIDs() ?? []
             if show.cues.contains(where: { ids.contains($0.id) }) {
-                performShowEdit(RecordingTakeKind.punchIn.undoName, groupingKey: recordingUndoID.uuidString) { removeReplacedCues(ids) }
+                performShowEdit(RecordingTakeKind.overwriteSection.undoName, groupingKey: recordingUndoID.uuidString) { removeReplacedCues(ids) }
             }
             return true
         } catch { stop(error.localizedDescription); return false }
@@ -1112,7 +1251,7 @@ struct LogEntry: Identifiable {
     private func canSendFollowCue(_ cue: Cue, token: UUID) -> Bool {
         checkTimecodeFreshness()
         guard token == transportID, !manualTakeoverActive, engine.mode == .follow,
-              engine.locked, let frame = engine.currentFrame else { return false }
+              let frame = followPosition else { return false }
         return show.cueAtOrBefore(frame: frame)?.id == cue.id
     }
 
@@ -1241,6 +1380,7 @@ struct LogEntry: Identifiable {
     }
     func shutdown() {
         stopInput(); disconnect(); timer?.invalidate(); saveTask?.cancel()
+        ltcEvents.flush()
         do { try show.save(to: recoveryURL) } catch { NSLog("ProCue recovery save failed: %@", error.localizedDescription) }
         pc_input_destroy(audio)
     }

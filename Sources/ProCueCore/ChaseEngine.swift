@@ -40,7 +40,7 @@ public struct ChaseEngine {
         guard let lastAdvance, now - lastAdvance >= lossTimeout else { return }
         suspend("Waiting for advancing timecode.")
     }
-    public mutating func receive(frame: Int, now: TimeInterval, show: CueShow) -> [Cue] {
+    public mutating func receive(frame: Int, now: TimeInterval, show: CueShow, bridgedLTCWords: Int = 0) -> [Cue] {
         watchdog(now: now)
         guard let previous = currentFrame else {
             currentFrame = frame; lastAdvance = now; stableFrames = 1
@@ -49,7 +49,9 @@ public struct ChaseEngine {
         let delta = frame - previous
         if delta == 0 { return [] }
         currentFrame = frame; lastAdvance = now
-        guard (1...3).contains(delta) else {
+        let verifiedGap = locked && mode == .follow && (1...2).contains(bridgedLTCWords)
+            && delta == (bridgedLTCWords + 1) * show.rate.ltcFrameMultiplier
+        guard (1...3).contains(delta) || verifiedGap else {
             suspend("Timecode position changed. Waiting for a stable forward signal.")
             currentFrame = frame; lastAdvance = now; stableFrames = 1
             return []
@@ -66,6 +68,13 @@ public struct ChaseEngine {
             return [cue]
         }
         guard wasLocked else { return [] }
+        // On the first real frame after a verified gap, skip intermediate
+        // cues and avoid restarting a slide already playing before the gap.
+        if verifiedGap {
+            guard let cue = show.cueAtOrBefore(frame: frame),
+                  show.playbackFrame(for: cue) > previous, fired.insert(cue.id).inserted else { return [] }
+            return [cue]
+        }
         let due = show.sortedCues.filter {
             let effective = show.playbackFrame(for: $0)
             return $0.enabled && !fired.contains($0.id) && effective > previous && effective <= frame

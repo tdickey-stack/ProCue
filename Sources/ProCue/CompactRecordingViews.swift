@@ -24,7 +24,7 @@ struct CompactRecordingFeedback: View {
                 .accessibilityElement(children: .combine)
             } else {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(model.recordingOverlap != nil ? "RECORDING PAUSED · REVIEW OVERLAP" : model.recordingAwaitingVerification ? "VERIFYING LTC · CAPTURE PENDING" : model.locked ? "READY TO CAPTURE" : "ARMED · WAITING FOR TIMECODE")
+                    Text(model.recordingOverlap != nil ? "RECORDING PAUSED · REVIEW OVERLAP" : model.recordingAwaitingVerification ? "VERIFYING LTC · CAPTURE PENDING" : model.locked ? (model.recordingTakeKind == .overwriteSection ? "OVERWRITING · BLANK SECTIONS ERASE CUES" : "READY TO CAPTURE") : "ARMED · WAITING FOR TIMECODE")
                         .font(.system(size: 10, weight: .bold)).foregroundStyle(.orange)
                     Text(model.presentation?.id.name ?? "Click slides in ProPresenter to record cues")
                         .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
