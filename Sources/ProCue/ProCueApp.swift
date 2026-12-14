@@ -28,7 +28,10 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
         WindowGroup(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "ProCue") {
             ContentView(model: model)
                 .preferredColorScheme(.dark)
-                .onAppear { delegate.model = model; _ = model.updater }
+                .onAppear { delegate.model = model }
+                .task(id: model.automaticUpdateChecks) {
+                    if model.automaticUpdateChecks { await model.updater.monitorForUpdates() }
+                }
         }
         .defaultSize(width: model.layout.initialSize.width, height: model.layout.initialSize.height)
         .windowResizability(.contentMinSize)
@@ -40,7 +43,7 @@ final class ProCueDelegate: NSObject, NSApplicationDelegate {
                     .keyboardShortcut("z", modifiers: [.command, .shift]).disabled(model.editingText ? !model.textCanRedo : !model.canRedoShowEdit)
             }
             CommandGroup(after: .appInfo) {
-                CheckForUpdatesButton(model: model, updater: model.updater)
+                UpdateMenu(model: model, updater: model.updater)
                 Divider()
             }
             CommandGroup(replacing: .newItem) {

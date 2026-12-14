@@ -111,7 +111,7 @@ struct ContentView: View {
             Button { model.save() } label: { Label(model.dirty ? "Save…" : "Save", systemImage: "square.and.arrow.down") }
             ShowUndoButtons(model: model)
             Button("Demo") { model.loadDemo() }.disabled(!model.canEditShow).help("Open Rehearsal Demo")
-            CheckForUpdatesButton(model: model, updater: model.updater, title: "Updates")
+            CheckForUpdatesButton(model: model, updater: model.updater)
             ModeButtons(model: model)
             ShowLockButton(model: model)
             Button { model.settingsVisible.toggle() } label: { Image(systemName: "gearshape") }

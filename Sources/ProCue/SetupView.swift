@@ -45,6 +45,7 @@ struct SetupView: View {
             HStack {
                 Text("Before you start").font(.title2.bold())
                 Spacer()
+                CheckForUpdatesButton(model: model, updater: model.updater, onlyWhenAvailable: true)
                 Button { model.showingSetup = false } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Close setup checklist")
             }

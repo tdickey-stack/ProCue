@@ -23,7 +23,7 @@ The app reads `https://github.com/tdickey-stack/ProCue/releases/latest/download/
 6. Run `Scripts/publish-release.sh`. It uploads all assets to a draft, then publishes it as the latest release. Do not modify a signed feed after generation or replace a released binary in place; fix issues in a new version.
 7. Verify the public download links and check for updates from the installed app. Preserve the prior release as a manual fallback.
 
-The update URL is HTTPS. `SUVerifyUpdateBeforeExtraction` and `SURequireSignedFeed` enforce signatures before extraction and before displaying feed information. Automatic checks, automatic installation, system profiling, and signed-feed failure fallback are disabled. Each app update still asks the operator to install/relaunch after downloading.
+The update URL is HTTPS. `SUVerifyUpdateBeforeExtraction` and `SURequireSignedFeed` enforce signatures before extraction and before displaying feed information. ProCue schedules information-only checks with Sparkle’s `checkForUpdateInformation()` at launch and every six hours while idle. Keep Sparkle’s separate automatic prompts, automatic downloads, system profiling and signed-feed failure fallback disabled. Only operator-initiated updates lock the transport, save recovery and present install/relaunch controls.
 
 ## Source licensing
 

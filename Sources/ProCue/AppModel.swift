@@ -112,12 +112,16 @@ struct LogEntry: Identifiable {
     @Published var errorMessage: String?
     @Published var busy = false
     @Published var updateInProgress = false
+    @Published var automaticUpdateChecks: Bool {
+        didSet { preferences.set(automaticUpdateChecks, forKey: "automaticUpdateChecks") }
+    }
     @Published var persistenceError = false
     lazy var updater = UpdateController(model: self)
     var operationBlocked: Bool { busy || updateInProgress }
     var outputSuppressed: Bool { dryRun || simulation }
     var canChangeOutputMode: Bool { !isArmed && !simulation && !operationBlocked }
-    var updateTransportIsStopped: Bool { !busy && !isArmed && !inputRunning && !clockRunning }
+    var updateTransportIsStopped: Bool { !busy && !isArmed && !inputStarting && !inputRunning && !clockRunning }
+    var canProbeForUpdates: Bool { automaticUpdateChecks && updateTransportIsStopped && !updateInProgress }
 
     func saveRecoveryForUpdate() throws {
         saveTask?.cancel()
@@ -171,6 +175,7 @@ struct LogEntry: Identifiable {
 
     init(recoveryDirectory: URL? = nil, preferences: UserDefaults = .standard) {
         self.preferences = preferences
+        automaticUpdateChecks = preferences.object(forKey: "automaticUpdateChecks") as? Bool ?? true
         let savedDuration = preferences.object(forKey: "ltcFreewheelSeconds") as? Int ?? 3
         freewheelSeconds = (0...10).contains(savedDuration) ? savedDuration : 3
         let supportName = Bundle.main.object(forInfoDictionaryKey: "ProCueLocalPreview") as? Bool == true ? "ProCue Timeline Preview" : "ProCue"

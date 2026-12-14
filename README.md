@@ -1,10 +1,10 @@
 # ProCue
 
-Native macOS cue recording and playback against external SMPTE LTC or an internal testing clock for ProPresenter. SwiftUI, CoreAudio HAL input via an Audio Unit, and bundled libltc 1.3.2. All operation is local; show operation needs no internet, login, or cloud service. Optional, manual software updates download from GitHub only when requested.
+Native macOS cue recording and playback against external SMPTE LTC or an internal testing clock for ProPresenter. SwiftUI, CoreAudio HAL input via an Audio Unit, and bundled libltc 1.3.2. Show operation is local and needs no internet, login, or cloud service. ProCue can check GitHub for updates while idle. Downloads and installation require your approval.
 
 ## Run
 
-Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.8.3 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
+Open **`build/ProCue.app`**. macOS 13 or later is required. Version 0.8.4 is a universal app containing both Apple Silicon and Intel binaries. The Intel build has been cross-compiled and inspected, but not run on a physical Intel Mac.
 
 Download **[the latest release](https://github.com/tdickey-stack/ProCue/releases/latest)**, open its DMG, and drag ProCue onto Applications. Eject the image and open ProCue from Applications. No developer tools or separate libltc installation are needed. See [Test on Another Mac](Docs/Test%20on%20Another%20Mac.html) for first-launch instructions, Dante setup, and moving show files. ProCue and ProPresenter must still run on the same Mac.
 
@@ -20,9 +20,11 @@ Read [the operator guide](Docs/Operator%20Guide.html) for both recording workflo
 
 ## Updates
 
-Choose **ProCue → Check for Updates…** (also the Updates button in Edit mode). Stop LTC input or pause the internal clock and stop cues first. Sparkle shows release notes, download progress, and **Install and Relaunch** after the download is complete. Updates are verified with ProCue’s Ed25519 key before extraction; the feed is signed too. The working show is saved before updating and reopens disarmed with Dry run enabled.
+ProCue checks the signed GitHub feed at launch and every six hours while idle. A mint **Update** button with the new version appears in Edit and the Setup checklist in every layout. Click it to review release notes. You can also use **ProCue → Check for Updates…** any time the transport is stopped. The menu item shows the version when an update is available.
 
-There are no automatic background checks, silent installs, or usage analytics. Internet is needed only to obtain an update. Canceling a check/download leaves the installed app in place. An offline check reports a connection error and does not affect local show operation.
+Stop cues and LTC input or pause the internal clock before updating. Choose **Install Update** to download, then **Install and Relaunch**. Sparkle verifies the update with ProCue’s Ed25519 key before extraction. The show is saved before updating and reopens disarmed with Dry Run enabled.
+
+To disable background checks on this Mac, uncheck **ProCue → Automatically Check for Updates**. ProCue defers checks while armed or running timecode. Offline background checks retry silently after 15 minutes when idle. Checking never sends show data or usage analytics. The app never installs updates automatically.
 
 This test release is **not Apple-notarized**. A DMG and signed update archive do not replace Developer ID signing. On first installation, macOS may require **System Settings → Privacy & Security → Open Anyway**. Future signed updates use the built-in updater. Version 0.3.0 and earlier require this one-time DMG install to gain the updater.
 
